@@ -1,0 +1,996 @@
+// Prisma schema — Sprint 1 scope (organizations, regions, users, auth).
+// Further entities (clients, products, orders, ...) are added in later sprints
+// per the developer specification's EPIC order.
+
+generator client {
+  provider = "prisma-client"
+  output   = "../src/generated/prisma"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+enum UserStatus {
+  ACTIVE
+  BLOCKED
+  ARCHIVED
+}
+
+enum OrganizationStatus {
+  ACTIVE
+  SUSPENDED
+}
+
+/// §12
+enum ClientStatus {
+  ACTIVE
+  TEMPORARILY_INACTIVE
+  BLOCKED
+  ARCHIVED
+}
+
+/// §13
+enum LegalEntityStatus {
+  ACTIVE
+  ARCHIVED
+}
+
+/// §14 — spec doesn't enumerate statuses explicitly for outlets; kept minimal.
+enum OutletStatus {
+  ACTIVE
+  ARCHIVED
+}
+
+/// §15
+enum ProductStatus {
+  ACTIVE
+  ARCHIVED
+}
+
+/// §18
+enum WarehouseStatus {
+  ACTIVE
+  ARCHIVED
+}
+
+/// §20. Reservation changes are NOT a movement type — §20's own list only names these five —
+/// they're tracked directly on Stock.quantityReserved (see stock.service.ts).
+enum StockMovementType {
+  INITIAL
+  RECEIPT
+  SHIPMENT
+  ADJUSTMENT
+  WRITE_OFF
+}
+
+/// §23. PARTIALLY_SHIPPED/CLOSED are now reachable (Sprint 8) via shipments.service.ts.
+/// READY_TO_SHIP has no trigger anywhere in the spec's own sprint plan — nothing distinguishes
+/// "confirmed" from "ready to ship" as a separate manual step, so it's modeled but unused.
+enum OrderStatus {
+  DRAFT
+  PENDING_APPROVAL
+  CONFIRMED
+  READY_TO_SHIP
+  PARTIALLY_SHIPPED
+  CLOSED
+  REJECTED
+  CANCELLED
+}
+
+/// How far a granted permission reaches. Enforced by backend query filters once the
+/// relevant data module (clients, orders, ...) exists — see спецификация §10.
+enum PermissionScope {
+  OWN
+  REGION
+  BUSINESS_UNIT
+  COMPANY
+}
+
+/// §33. History is preserved — creating a new limit does not delete the old one. The
+/// "current" limit for a legal entity is the latest ACTIVE row ordered by startDate.
+enum CreditLimitStatus {
+  ACTIVE
+  ARCHIVED
+}
+
+/// §36. Modeled in full per spec even though BONUS_ADJUSTMENT/DEBT_ADJUSTMENT have no module
+/// to trigger them yet (Sprint 9/10) — only CREDIT_LIMIT_EXCEEDED, ORDER_EDIT and ORDER_CANCEL
+/// are actually created anywhere right now (orders.service.ts).
+enum ApprovalType {
+  CREDIT_LIMIT_EXCEEDED
+  ORDER_EDIT
+  ORDER_CANCEL
+  BONUS_ADJUSTMENT
+  DEBT_ADJUSTMENT
+  OTHER
+}
+
+enum ApprovalStatus {
+  PENDING
+  APPROVED
+  REJECTED
+}
+
+/// §27 — spec lists "статус" as a stored field but describes no lifecycle beyond the shipment
+/// being a recorded fact (nothing to cancel/edit once stock has physically moved), so this has
+/// a single reachable value for now.
+/// Навал (bulk, loose in a cement truck) or мешок (bagged) — how the plant loads the order.
+enum OrderPackaging {
+  BULK
+  BAG
+}
+
+enum ShipmentStatus {
+  COMPLETED
+}
+
+/// A truck's way through the plant: QUEUED on the parking lot (arrived, waiting its turn — and,
+/// if the client owes money, waiting for the payment), LOADING after the first weighing (empty
+/// truck), COMPLETED after the second one (loaded) — the moment the shipment is recorded.
+enum WeighingStatus {
+  QUEUED
+  LOADING
+  COMPLETED
+  CANCELLED
+}
+
+/// §28. Debt is never a free-editable number — it is always the sum of these rows for a legal
+/// entity (§29: "Долг возникает по факту отгрузки"). Only SHIPMENT_DEBT is created anywhere yet;
+/// PAYMENT/INITIAL_DEBT/ADJUSTMENT/WRITE_OFF are modeled for schema completeness (Sprint 9/§32).
+enum FinancialTransactionType {
+  INITIAL_DEBT
+  SHIPMENT_DEBT
+  PAYMENT
+  ADJUSTMENT
+  WRITE_OFF
+}
+
+/// §39/§40. Bonus balances are never stored — always `SUM(quantity)` per client + unit.
+enum BonusTransactionType {
+  ACCRUAL
+  USE
+  ADJUSTMENT
+  WRITE_OFF
+  EXPIRATION
+}
+
+/// §44. VALIDATED = file parsed and checked, preview shown, nothing written yet.
+/// PROCESSING = confirmed, rows are being written (a big file takes minutes).
+/// INTERRUPTED = the server stopped mid-write: some rows are in, the rest are not.
+enum ImportStatus {
+  VALIDATED
+  PROCESSING
+  COMPLETED
+  CANCELLED
+  INTERRUPTED
+}
+
+/// §47. Exports are generated synchronously today, so only COMPLETED/FAILED are ever written;
+/// PENDING exists for the queued (BullMQ) flow the spec describes for heavy files.
+enum ExportStatus {
+  PENDING
+  COMPLETED
+  FAILED
+}
+
+/// A tenant. Every business entity in the system belongs to exactly one organization.
+model Organization {
+  id        String              @id @default(uuid())
+  name      String
+  status    OrganizationStatus  @default(ACTIVE)
+  createdAt DateTime            @default(now()) @map("created_at")
+  updatedAt DateTime            @updatedAt @map("updated_at")
+
+  regions   Region[]
+  weighings Weighing[]
+  suppliers Supplier[]
+  users     User[]
+  roles     Role[]
+  auditLogs AuditLog[]
+  clients     Client[]
+  products    Product[]
+  warehouses  Warehouse[]
+  orders      Order[]
+  approvals   Approval[]
+  financialTransactions FinancialTransaction[]
+  bonusTransactions BonusTransaction[]
+  notifications     Notification[]
+  imports           Import[]
+  exports           Export[]
+  storedFiles       StoredFile[]
+
+  @@map("organizations")
+}
+
+/// Minimal region reference. Expanded (business units, warehouses, clients) in later sprints.
+model Region {
+  id             String   @id @default(uuid())
+  organizationId String   @map("organization_id")
+  name           String
+  createdAt      DateTime @default(now()) @map("created_at")
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  users        User[]
+  clients      Client[]
+  outlets      Outlet[]
+  warehouses   Warehouse[]
+  orders       Order[]
+
+  @@unique([organizationId, name])
+  @@map("regions")
+}
+
+model User {
+  id             String     @id @default(uuid())
+  organizationId String     @map("organization_id")
+  fullName       String     @map("full_name")
+  login          String
+  phone          String?
+  passwordHash   String     @map("password_hash")
+  regionId       String?    @map("region_id")
+  roleId         String?    @map("role_id")
+  status         UserStatus @default(ACTIVE)
+  /// The Telegram chat this user linked through the bot (see telegram.service.ts); null = not linked.
+  telegramId     String?    @map("telegram_id")
+  /// One-time code shown as a t.me deep link; the bot swaps it for the chat id above.
+  telegramLinkCode          String?   @unique @map("telegram_link_code")
+  telegramLinkCodeExpiresAt DateTime? @map("telegram_link_code_expires_at")
+  /// §41: notification types this user wants duplicated to Telegram.
+  telegramEvents String[]   @default([]) @map("telegram_events")
+  createdAt      DateTime   @default(now()) @map("created_at")
+  lastLoginAt    DateTime?  @map("last_login_at")
+
+  organization  Organization   @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  region        Region?        @relation(fields: [regionId], references: [id], onDelete: SetNull)
+  role          Role?          @relation(fields: [roleId], references: [id], onDelete: SetNull)
+  refreshTokens      RefreshToken[]
+  auditLogs          AuditLog[]
+  assignedClients    Client[]       @relation("ClientManager")
+  assignedOutlets    Outlet[]       @relation("OutletManager")
+  assignedOrders     Order[]        @relation("OrderManager")
+  requestedApprovals Approval[]     @relation("ApprovalRequester")
+  decidedApprovals   Approval[]     @relation("ApprovalApprover")
+  createdCreditLimits CreditLimit[] @relation("CreditLimitCreatedBy")
+  notifications      Notification[]
+  imports            Import[]       @relation("ImportCreatedBy")
+  exports            Export[]       @relation("ExportCreatedBy")
+
+  @@unique([organizationId, login])
+  @@map("users")
+}
+
+/// Admin-defined roles (спецификация §9) — not hardcoded. The set of permission *codes*
+/// that can be granted is fixed in application code (see permission-catalog.ts); which
+/// codes a given role holds, and at what scope, is fully data-driven.
+model Role {
+  id             String   @id @default(uuid())
+  organizationId String   @map("organization_id")
+  name           String
+  createdAt      DateTime @default(now()) @map("created_at")
+  updatedAt      DateTime @updatedAt @map("updated_at")
+
+  organization Organization     @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  permissions  RolePermission[]
+  users        User[]
+
+  @@unique([organizationId, name])
+  @@map("roles")
+}
+
+model RolePermission {
+  id             String          @id @default(uuid())
+  roleId         String          @map("role_id")
+  permissionCode String          @map("permission_code")
+  scope          PermissionScope @default(COMPANY)
+
+  role Role @relation(fields: [roleId], references: [id], onDelete: Cascade)
+
+  @@unique([roleId, permissionCode])
+  @@map("role_permissions")
+}
+
+/// Append-only. A Postgres trigger (see migration add_audit_immutability) blocks
+/// UPDATE/DELETE on this table at the DB level — спецификация §42: "Audit Log не должен
+/// редактироваться обычными пользователями" is enforced even against a compromised admin role.
+model AuditLog {
+  id             String   @id @default(uuid())
+  organizationId String   @map("organization_id")
+  userId         String?  @map("user_id")
+  action         String
+  resource       String
+  resourceId     String?  @map("resource_id")
+  beforeValue    Json?    @map("before_value")
+  afterValue     Json?    @map("after_value")
+  ip             String?
+  createdAt      DateTime @default(now()) @map("created_at")
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  user         User?        @relation(fields: [userId], references: [id], onDelete: SetNull)
+
+  @@index([organizationId, createdAt])
+  @@index([organizationId, resource, resourceId])
+  @@map("audit_logs")
+}
+
+/// Stores hashed refresh tokens so sessions can be revoked (logout, password reset) without Redis.
+model RefreshToken {
+  id        String    @id @default(uuid())
+  userId    String    @map("user_id")
+  tokenHash String    @map("token_hash")
+  expiresAt DateTime  @map("expires_at")
+  revokedAt DateTime? @map("revoked_at")
+  createdAt DateTime  @default(now()) @map("created_at")
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@map("refresh_tokens")
+}
+
+/// §12. The central business entity — can transact through several legal entities (§13).
+/// What kind of buyer the client is — the plant's reports group sales by it.
+enum ClientType {
+  DEALER
+  CONCRETE_PLANT
+  PRECAST_PLANT
+  CONSTRUCTION
+  EXCHANGE
+  OTHER
+}
+
+model Client {
+  id                 String       @id @default(uuid())
+  organizationId     String       @map("organization_id")
+  name               String
+  regionId           String       @map("region_id")
+  assignedManagerId  String       @map("assigned_manager_id")
+  status             ClientStatus @default(ACTIVE)
+  clientType         ClientType?  @map("client_type")
+  contactPerson      String?      @map("contact_person")
+  phone              String?
+  telegram           String?
+  comment            String?
+  createdAt          DateTime     @default(now()) @map("created_at")
+  updatedAt          DateTime     @updatedAt @map("updated_at")
+
+  organization   Organization  @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  region         Region        @relation(fields: [regionId], references: [id], onDelete: Restrict)
+  assignedManager User         @relation("ClientManager", fields: [assignedManagerId], references: [id], onDelete: Restrict)
+  legalEntities  LegalEntity[]
+  outlets        Outlet[]
+  orders         Order[]
+  bonusTransactions BonusTransaction[]
+
+  @@index([organizationId, status])
+  @@index([organizationId, regionId])
+  @@index([organizationId, assignedManagerId])
+  @@map("clients")
+}
+
+/// §13. Financial accounting (Sprint 9) happens at this level, not at the Client level.
+/// "Основное юридическое лицо" is deliberately not modeled — спецификация §13/§104.
+model LegalEntity {
+  id              String            @id @default(uuid())
+  clientId        String            @map("client_id")
+  name            String
+  inn             String
+  legalAddress    String?           @map("legal_address")
+  bankAccount     String?           @map("bank_account")
+  bank            String?
+  mfo             String?
+  status          LegalEntityStatus @default(ACTIVE)
+  contractNumber  String?           @map("contract_number")
+  contractDate    DateTime?         @map("contract_date")
+  contractFileUrl String?           @map("contract_file_url")
+  createdAt       DateTime          @default(now()) @map("created_at")
+  updatedAt       DateTime          @updatedAt @map("updated_at")
+
+  client               Client                @relation(fields: [clientId], references: [id], onDelete: Cascade)
+  outlets              Outlet[]
+  orders               Order[]
+  creditLimits         CreditLimit[]
+  financialTransactions FinancialTransaction[]
+  payments             Payment[]
+  bonusTransactions    BonusTransaction[]
+
+  @@index([clientId])
+  @@map("legal_entities")
+}
+
+/// §14. A client's point of sale/delivery. §10 scope is enforced on this model's own
+/// region/assignedManager fields, independent of the parent Client's scope — see
+/// outlets.service.ts for why.
+model Outlet {
+  id                String       @id @default(uuid())
+  clientId          String       @map("client_id")
+  legalEntityId     String?      @map("legal_entity_id")
+  regionId          String       @map("region_id")
+  assignedManagerId String       @map("assigned_manager_id")
+  name              String
+  address           String?
+  latitude          Float?
+  longitude         Float?
+  contactPerson     String?      @map("contact_person")
+  phone             String?
+  telegram          String?
+  deliveryAddress   String?      @map("delivery_address")
+  comment           String?
+  status            OutletStatus @default(ACTIVE)
+  createdAt         DateTime     @default(now()) @map("created_at")
+  updatedAt         DateTime     @updatedAt @map("updated_at")
+
+  client          Client       @relation(fields: [clientId], references: [id], onDelete: Cascade)
+  legalEntity     LegalEntity? @relation(fields: [legalEntityId], references: [id], onDelete: SetNull)
+  region          Region       @relation(fields: [regionId], references: [id], onDelete: Restrict)
+  assignedManager User         @relation("OutletManager", fields: [assignedManagerId], references: [id], onDelete: Restrict)
+  orders          Order[]
+
+  @@index([clientId])
+  @@index([regionId])
+  @@index([assignedManagerId])
+  @@map("outlets")
+}
+
+/// §15/§16. Unit of measure is a plain string fixed per product (спецификация §16: the
+/// user never picks it per-order), not a separate reference table — nothing in the spec
+/// describes managing a unit catalog beyond this.
+/// FINISHED — what the plant sells (цемент М400, М500…). RAW — what it makes it from (клинкер,
+/// гипс, добавки, мешки): kept in stock, bought from suppliers, never sold.
+enum ProductKind {
+  FINISHED
+  RAW
+}
+
+model Product {
+  id          String        @id @default(uuid())
+  organizationId String     @map("organization_id")
+  sku         String
+  name        String
+  unit        String
+  kind        ProductKind   @default(FINISHED)
+  status      ProductStatus @default(ACTIVE)
+  category    String?
+  description String?
+  photoUrl    String?       @map("photo_url")
+  barcode     String?
+  costPrice   Decimal?      @map("cost_price") @db.Decimal(14, 2)
+  minOrderQty Decimal?      @map("min_order_qty") @db.Decimal(14, 3)
+  /// §49 "низкие остатки": below this available quantity the product shows up on the dashboard.
+  minStock    Decimal?      @db.Decimal(14, 3) @map("min_stock")
+  createdAt   DateTime      @default(now()) @map("created_at")
+  updatedAt   DateTime      @updatedAt @map("updated_at")
+
+  organization Organization    @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  prices       ProductPrice[]
+  stocks       Stock[]
+  movements    StockMovement[]
+  orderItems   OrderItem[]
+
+  @@unique([organizationId, sku])
+  @@map("products")
+}
+
+/// §17. Append-only price history — a new row per price change, never edited. Orders
+/// (Sprint 6) will reference the price row active at order time instead of a live Product
+/// field, so a later price change never retroactively alters an already-placed order.
+model ProductPrice {
+  id             String   @id @default(uuid())
+  productId      String   @map("product_id")
+  price          Decimal  @db.Decimal(14, 2)
+  effectiveFrom  DateTime @default(now()) @map("effective_from")
+  createdByUserId String? @map("created_by_user_id")
+  createdAt      DateTime @default(now()) @map("created_at")
+
+  product Product @relation(fields: [productId], references: [id], onDelete: Cascade)
+
+  @@index([productId, effectiveFrom])
+  @@map("product_prices")
+}
+
+/// §18
+model Warehouse {
+  id             String          @id @default(uuid())
+  organizationId String          @map("organization_id")
+  name           String
+  regionId       String?         @map("region_id")
+  address        String?
+  status         WarehouseStatus @default(ACTIVE)
+  comment        String?
+  createdAt      DateTime        @default(now()) @map("created_at")
+  updatedAt      DateTime        @updatedAt @map("updated_at")
+
+  organization Organization    @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  region       Region?         @relation(fields: [regionId], references: [id], onDelete: SetNull)
+  stocks       Stock[]
+  movements    StockMovement[]
+  orders       Order[]
+
+  @@map("warehouses")
+}
+
+/// §19. Links Warehouse + Product. `available` (§19: "Фактически − Резерв") is computed, not
+/// stored — see stock.service.ts.
+model Stock {
+  id               String   @id @default(uuid())
+  warehouseId      String   @map("warehouse_id")
+  productId        String   @map("product_id")
+  quantityOnHand   Decimal  @default(0) @map("quantity_on_hand") @db.Decimal(14, 3)
+  quantityReserved Decimal  @default(0) @map("quantity_reserved") @db.Decimal(14, 3)
+  updatedAt        DateTime @updatedAt @map("updated_at")
+
+  warehouse Warehouse @relation(fields: [warehouseId], references: [id], onDelete: Cascade)
+  product   Product   @relation(fields: [productId], references: [id], onDelete: Cascade)
+
+  @@unique([warehouseId, productId])
+  @@map("stocks")
+}
+
+/// §20. Append-only (never updated/deleted) — "Старые складские движения физически не
+/// удаляются". `quantity` is signed: positive for additions (INITIAL/RECEIPT), negative for
+/// removals (SHIPMENT/WRITE_OFF); ADJUSTMENT can be either, per §20's own example.
+model StockMovement {
+  id              String            @id @default(uuid())
+  warehouseId     String            @map("warehouse_id")
+  productId       String            @map("product_id")
+  type            StockMovementType
+  quantity        Decimal           @db.Decimal(14, 3)
+  comment         String?
+  createdByUserId String?           @map("created_by_user_id")
+  createdAt       DateTime          @default(now()) @map("created_at")
+
+  warehouse Warehouse @relation(fields: [warehouseId], references: [id], onDelete: Cascade)
+  product   Product   @relation(fields: [productId], references: [id], onDelete: Cascade)
+
+  @@index([warehouseId, productId, createdAt])
+  @@map("stock_movements")
+}
+
+/// §21. `regionId` is denormalized from the client at creation time, purely so §10 REGION
+/// scope can filter orders by a flat field like every other scoped resource — see
+/// permission-scope.helper.ts.
+model Order {
+  id                 String      @id @default(uuid())
+  organizationId     String      @map("organization_id")
+  orderNumber        String      @map("order_number")
+  clientId           String      @map("client_id")
+  legalEntityId      String      @map("legal_entity_id")
+  assignedManagerId  String      @map("assigned_manager_id")
+  warehouseId        String      @map("warehouse_id")
+  outletId           String?     @map("outlet_id")
+  regionId           String      @map("region_id")
+  status             OrderStatus @default(DRAFT)
+  comment            String?
+  /// The truck that will come for the goods — known when the order is taken, so the weighbridge
+  /// operator picks the order and never types a number. Free text: may name several trucks.
+  vehicleNumber      String?     @map("vehicle_number")
+  packaging          OrderPackaging?
+  desiredShipmentDate DateTime?  @map("desired_shipment_date")
+  useBonus           Boolean     @default(false) @map("use_bonus")
+  createdAt          DateTime    @default(now()) @map("created_at")
+  updatedAt          DateTime    @updatedAt @map("updated_at")
+
+  organization    Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  client          Client       @relation(fields: [clientId], references: [id], onDelete: Restrict)
+  legalEntity     LegalEntity  @relation(fields: [legalEntityId], references: [id], onDelete: Restrict)
+  assignedManager User         @relation("OrderManager", fields: [assignedManagerId], references: [id], onDelete: Restrict)
+  warehouse       Warehouse    @relation(fields: [warehouseId], references: [id], onDelete: Restrict)
+  outlet          Outlet?      @relation(fields: [outletId], references: [id], onDelete: SetNull)
+  region          Region       @relation(fields: [regionId], references: [id], onDelete: Restrict)
+  items           OrderItem[]
+  shipments       Shipment[]
+  weighings       Weighing[]
+  bonusTransactions BonusTransaction[]
+
+  @@unique([organizationId, orderNumber])
+  @@index([organizationId, status])
+  @@index([organizationId, regionId])
+  @@index([organizationId, assignedManagerId])
+  @@map("orders")
+}
+
+/// §22. `unit` and `price` are copied at creation time (§17: a price change must never
+/// retroactively alter an already-placed order) rather than read live from Product.
+model OrderItem {
+  id        String  @id @default(uuid())
+  orderId   String  @map("order_id")
+  productId String  @map("product_id")
+  quantity  Decimal @db.Decimal(14, 3)
+  unit      String
+  price     Decimal @db.Decimal(14, 2)
+  amount    Decimal @db.Decimal(16, 2)
+
+  order         Order          @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  product       Product        @relation(fields: [productId], references: [id], onDelete: Restrict)
+  shipmentItems ShipmentItem[]
+  weighings     Weighing[]
+
+  @@index([orderId])
+  @@map("order_items")
+}
+
+/// §33. Setting one is gated by `finance.credit_limit.edit`, held per §34 only by roles like
+/// Руководитель/Коммерческий директор — enforced by what permissions admins grant, not by a
+/// hardcoded role check (спецификация §9). History: creating a new row never deletes an old one.
+model CreditLimit {
+  id              String            @id @default(uuid())
+  legalEntityId   String            @map("legal_entity_id")
+  amount          Decimal           @db.Decimal(16, 2)
+  startDate       DateTime          @map("start_date")
+  endDate         DateTime?         @map("end_date")
+  comment         String?
+  createdByUserId String            @map("created_by_user_id")
+  status          CreditLimitStatus @default(ACTIVE)
+  createdAt       DateTime          @default(now()) @map("created_at")
+
+  legalEntity LegalEntity @relation(fields: [legalEntityId], references: [id], onDelete: Cascade)
+  createdBy   User        @relation("CreditLimitCreatedBy", fields: [createdByUserId], references: [id], onDelete: Restrict)
+
+  @@index([legalEntityId, startDate])
+  @@map("credit_limits")
+}
+
+/// §36. Generic one-step approval ("для текущей версии достаточно одного согласующего" — no
+/// per-approval assignee, any user holding `approvals.approve` may decide it). Created as a side
+/// effect of other actions (over-limit confirm, order edit/cancel requests) — there is no
+/// direct-create endpoint, matching §78's API surface (no POST /approvals).
+model Approval {
+  id              String         @id @default(uuid())
+  organizationId  String         @map("organization_id")
+  type            ApprovalType
+  status          ApprovalStatus @default(PENDING)
+  requestedById   String         @map("requested_by_id")
+  reason          String
+  resource        String
+  resourceId      String         @map("resource_id")
+  payload         Json?
+  approverId      String?        @map("approver_id")
+  decidedAt       DateTime?      @map("decided_at")
+  decisionComment String?        @map("decision_comment")
+  createdAt       DateTime       @default(now()) @map("created_at")
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  requestedBy  User         @relation("ApprovalRequester", fields: [requestedById], references: [id], onDelete: Restrict)
+  approver     User?        @relation("ApprovalApprover", fields: [approverId], references: [id], onDelete: SetNull)
+
+  @@index([organizationId, status])
+  @@index([resource, resourceId])
+  @@map("approvals")
+}
+
+/// §27. Warehouse is derived from the parent Order (an order ships from one warehouse), not
+/// duplicated here. Recording a shipment is the trigger for all four of §27's backend effects —
+/// see shipments.service.ts.
+model Shipment {
+  id              String         @id @default(uuid())
+  orderId         String         @map("order_id")
+  shippedAt       DateTime       @default(now()) @map("shipped_at")
+  status          ShipmentStatus @default(COMPLETED)
+  comment         String?
+  /// Which truck took the goods and who drove it — free text, so a hired one-off truck needs no
+  /// directory entry first. Past values are offered as suggestions (ShipmentsService.vehicles).
+  vehicleNumber   String?        @map("vehicle_number")
+  driverName      String?        @map("driver_name")
+  driverPhone     String?        @map("driver_phone")
+  createdByUserId String         @map("created_by_user_id")
+  createdAt       DateTime       @default(now()) @map("created_at")
+
+  order    Order          @relation(fields: [orderId], references: [id], onDelete: Restrict)
+  items    ShipmentItem[]
+  weighing Weighing?
+
+  @@index([orderId])
+  @@map("shipments")
+}
+
+/// How goods actually leave the plant: the weighbridge operator weighs the empty truck (тара),
+/// it is loaded, then weighed again (брутто). Нетто = брутто − тара is what was shipped, and
+/// completing the weighing creates the Shipment for exactly that quantity. All weights in tonnes.
+model Weighing {
+  id                String         @id @default(uuid())
+  organizationId    String         @map("organization_id")
+  orderId           String         @map("order_id")
+  orderItemId       String         @map("order_item_id")
+  status            WeighingStatus @default(QUEUED)
+  vehicleNumber     String         @map("vehicle_number")
+  driverName        String?        @map("driver_name")
+  driverPhone       String?        @map("driver_phone")
+  /// Set at the first weighing; null while the truck waits on the parking lot.
+  tareWeight        Decimal?       @map("tare_weight") @db.Decimal(14, 3)
+  grossWeight       Decimal?       @map("gross_weight") @db.Decimal(14, 3)
+  netWeight         Decimal?       @map("net_weight") @db.Decimal(14, 3)
+  /// When the truck joined the queue — its place in the line.
+  arrivedAt         DateTime       @default(now()) @map("arrived_at")
+  tareAt            DateTime?      @map("tare_at")
+  grossAt           DateTime?      @map("gross_at")
+  comment           String?
+  cancelReason      String?        @map("cancel_reason")
+  /// Management let the truck onto the scale although the client owes money or is over the
+  /// credit limit. Who and when — the exception is on record.
+  releasedByUserId  String?        @map("released_by_user_id")
+  releasedAt        DateTime?      @map("released_at")
+  releaseComment    String?        @map("release_comment")
+  shipmentId        String?        @unique @map("shipment_id")
+  createdByUserId   String         @map("created_by_user_id")
+  completedByUserId String?        @map("completed_by_user_id")
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  order        Order        @relation(fields: [orderId], references: [id], onDelete: Restrict)
+  orderItem    OrderItem    @relation(fields: [orderItemId], references: [id], onDelete: Restrict)
+  shipment     Shipment?    @relation(fields: [shipmentId], references: [id], onDelete: Restrict)
+
+  @@index([organizationId, status])
+  @@index([orderId])
+  @@map("weighings")
+}
+
+model ShipmentItem {
+  id          String  @id @default(uuid())
+  shipmentId  String  @map("shipment_id")
+  orderItemId String  @map("order_item_id")
+  quantity    Decimal @db.Decimal(14, 3)
+
+  shipment  Shipment  @relation(fields: [shipmentId], references: [id], onDelete: Cascade)
+  orderItem OrderItem @relation(fields: [orderItemId], references: [id], onDelete: Restrict)
+
+  @@index([shipmentId])
+  @@index([orderItemId])
+  @@map("shipment_items")
+}
+
+/// §28/§29. Append-only ledger — "Проведённая операция физически не удаляется" (§32). A legal
+/// entity's current debt is always `SUM(amount)` over its rows (positive = increases debt,
+/// negative = decreases it), never a stored/editable number — see finance.service.ts.
+model FinancialTransaction {
+  id              String                   @id @default(uuid())
+  organizationId  String                   @map("organization_id")
+  legalEntityId   String                   @map("legal_entity_id")
+  type            FinancialTransactionType
+  amount          Decimal                  @db.Decimal(16, 2)
+  relatedResource String?                  @map("related_resource")
+  relatedResourceId String?                @map("related_resource_id")
+  comment         String?
+  createdByUserId String?                  @map("created_by_user_id")
+  createdAt       DateTime                 @default(now()) @map("created_at")
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  legalEntity  LegalEntity  @relation(fields: [legalEntityId], references: [id], onDelete: Cascade)
+
+  @@index([legalEntityId, createdAt])
+  @@index([organizationId, relatedResource, relatedResourceId])
+  @@map("financial_transactions")
+}
+
+/// §31. Not tied to a specific order ("Она не обязана закрывать конкретный заказ") — reduces the
+/// legal entity's overall debt via FIFO allocation against open SHIPMENT_DEBT transactions (see
+/// finance.service.ts's getDebtBreakdown). Creating one also writes the matching ledger entry —
+/// a negative FinancialTransaction(type: PAYMENT) — so debt computation has one source of truth.
+model Payment {
+  id              String   @id @default(uuid())
+  legalEntityId   String   @map("legal_entity_id")
+  amount          Decimal  @db.Decimal(16, 2)
+  paymentDate     DateTime @default(now()) @map("payment_date")
+  method          String
+  comment         String?
+  createdByUserId String   @map("created_by_user_id")
+  createdAt       DateTime @default(now()) @map("created_at")
+
+  legalEntity LegalEntity @relation(fields: [legalEntityId], references: [id], onDelete: Restrict)
+
+  @@index([legalEntityId, paymentDate])
+  @@map("payments")
+}
+
+/// §38–§40. Append-only bonus ledger. Bonuses are counted per unit (тонна, мешок, сум…) and
+/// units are never mixed — a client's balance is `SUM(quantity)` grouped by `unit`. Positive
+/// quantity increases the balance (ACCRUAL), negative decreases it (USE/WRITE_OFF/EXPIRATION);
+/// ADJUSTMENT carries its own sign.
+model BonusTransaction {
+  id              String               @id @default(uuid())
+  organizationId  String               @map("organization_id")
+  clientId        String               @map("client_id")
+  legalEntityId   String?              @map("legal_entity_id")
+  unit            String
+  type            BonusTransactionType
+  quantity        Decimal              @db.Decimal(14, 3)
+  relatedOrderId  String?              @map("related_order_id")
+  reason          String
+  comment         String?
+  createdByUserId String               @map("created_by_user_id")
+  createdAt       DateTime             @default(now()) @map("created_at")
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  client       Client       @relation(fields: [clientId], references: [id], onDelete: Cascade)
+  legalEntity  LegalEntity? @relation(fields: [legalEntityId], references: [id], onDelete: SetNull)
+  relatedOrder Order?       @relation(fields: [relatedOrderId], references: [id], onDelete: SetNull)
+
+  @@index([clientId, unit])
+  @@map("bonus_transactions")
+}
+
+/// §41. In-CRM notification for one user. Telegram delivery is not wired yet — see README.
+model Notification {
+  id             String   @id @default(uuid())
+  organizationId String   @map("organization_id")
+  userId         String   @map("user_id")
+  type           String
+  title          String
+  message        String
+  resource       String?
+  resourceId     String?  @map("resource_id")
+  isRead         Boolean  @default(false) @map("is_read")
+  createdAt      DateTime @default(now()) @map("created_at")
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  user         User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, isRead, createdAt])
+  @@map("notifications")
+}
+
+/// §44/§45. One uploaded file. Upload only validates: rows that passed wait in `pendingRows`
+/// until the user confirms the preview, and only then are written to the CRM. The file itself is
+/// not kept (no file storage yet) — its name and hash are.
+model Import {
+  id              String       @id @default(uuid())
+  organizationId  String       @map("organization_id")
+  type            String
+  fileName        String       @map("file_name")
+  fileHash        String       @map("file_hash")
+  status          ImportStatus @default(VALIDATED)
+  totalRows       Int          @map("total_rows")
+  successCount    Int          @default(0) @map("success_count")
+  errorCount      Int          @default(0) @map("error_count")
+  pendingRows     Json?        @map("pending_rows")
+  createdByUserId String       @map("created_by_user_id")
+  createdAt       DateTime     @default(now()) @map("created_at")
+  completedAt     DateTime?    @map("completed_at")
+
+  organization Organization  @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  createdBy    User          @relation("ImportCreatedBy", fields: [createdByUserId], references: [id], onDelete: Restrict)
+  errors       ImportError[]
+
+  @@index([organizationId, createdAt])
+  @@index([organizationId, type, fileHash])
+  @@map("imports")
+}
+
+/// §45: "Для каждой ошибки: номер строки, причина, исходные данные".
+model ImportError {
+  id        String @id @default(uuid())
+  importId  String @map("import_id")
+  rowNumber Int    @map("row_number")
+  reason    String
+  rawData   Json   @map("raw_data")
+
+  import Import @relation(fields: [importId], references: [id], onDelete: Cascade)
+
+  @@index([importId, rowNumber])
+  @@map("import_errors")
+}
+
+/// §46/§82. The generated file lives on disk under STORAGE_DIR (`filePath` is relative to it).
+model Export {
+  id              String       @id @default(uuid())
+  organizationId  String       @map("organization_id")
+  type            String
+  format          String
+  filters         Json?
+  status          ExportStatus @default(PENDING)
+  fileName        String       @map("file_name")
+  filePath        String?      @map("file_path")
+  rowCount        Int          @default(0) @map("row_count")
+  error           String?
+  createdByUserId String       @map("created_by_user_id")
+  createdAt       DateTime     @default(now()) @map("created_at")
+  completedAt     DateTime?    @map("completed_at")
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  createdBy    User         @relation("ExportCreatedBy", fields: [createdByUserId], references: [id], onDelete: Restrict)
+
+  @@index([organizationId, createdByUserId, createdAt])
+  @@map("exports")
+}
+
+/// §13 "файл договора", §15 "фото". The bytes live on disk under STORAGE_DIR (`path` is relative
+/// to it) — the spec's S3-compatible storage can replace that without touching this table.
+/// LegalEntity.contractFileUrl / Product.photoUrl hold `/files/<id>`.
+model StoredFile {
+  id              String   @id @default(uuid())
+  organizationId  String   @map("organization_id")
+  purpose         String
+  originalName    String   @map("original_name")
+  mimeType        String   @map("mime_type")
+  sizeBytes       Int      @map("size_bytes")
+  path            String
+  createdByUserId String   @map("created_by_user_id")
+  createdAt       DateTime @default(now()) @map("created_at")
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  @@index([organizationId, createdAt])
+  @@map("stored_files")
+}
+
+/// How money moved: cash or bank transfer. Used by the plant's own outgoing money (supplier
+/// payments, expenses); client payments keep their free-text method ("Наличные"/"Перечисление").
+enum MoneyMethod {
+  CASH
+  TRANSFER
+}
+
+/// A raw-material supplier (клинкер, гипс, добавки, мешки, топливо…).
+model Supplier {
+  id             String   @id @default(uuid())
+  organizationId String   @map("organization_id")
+  name           String
+  inn            String?
+  phone          String?
+  /// What they supply, free text: «клинкер», «мешки».
+  supplies       String?
+  comment        String?
+  isArchived     Boolean  @default(false) @map("is_archived")
+  createdAt      DateTime @default(now()) @map("created_at")
+
+  organization Organization          @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  transactions SupplierTransaction[]
+  expenses     Expense[]
+
+  @@unique([organizationId, name])
+  @@map("suppliers")
+}
+
+enum SupplierTransactionType {
+  PURCHASE
+  PAYMENT
+  ADJUSTMENT
+}
+
+/// Append-only ledger of what we owe a supplier: a PURCHASE (raw material received) adds to it,
+/// a PAYMENT takes it down. Balance = SUM(amount): positive — we owe them, negative — we paid in
+/// advance (переплата). A payment is also an outgoing-money movement (Расход) by its method.
+model SupplierTransaction {
+  id              String                  @id @default(uuid())
+  organizationId  String                  @map("organization_id")
+  supplierId      String                  @map("supplier_id")
+  type            SupplierTransactionType
+  /// Signed: + purchase (we owe more), − payment.
+  amount          Decimal                 @db.Decimal(16, 2)
+  date            DateTime                @default(now())
+  method          MoneyMethod?
+  /// For a purchase: what came in, and how much of it. When `productId` (a RAW product) and
+  /// `warehouseId` are set, the purchase also put that quantity into stock.
+  productId       String?                 @map("product_id")
+  warehouseId     String?                 @map("warehouse_id")
+  material        String?
+  quantity        Decimal?                @db.Decimal(14, 3)
+  unit            String?
+  comment         String?
+  createdByUserId String                  @map("created_by_user_id")
+  createdAt       DateTime                @default(now()) @map("created_at")
+
+  supplier Supplier @relation(fields: [supplierId], references: [id], onDelete: Restrict)
+
+  @@index([organizationId, date])
+  @@index([supplierId, date])
+  @@map("supplier_transactions")
+}
+
+/// Money spent on anything other than a supplier's material: зарплата, топливо, ремонт, налоги…
+model Expense {
+  id              String      @id @default(uuid())
+  organizationId  String      @map("organization_id")
+  category        String
+  amount          Decimal     @db.Decimal(16, 2)
+  method          MoneyMethod
+  date            DateTime    @default(now())
+  supplierId      String?     @map("supplier_id")
+  comment         String?
+  createdByUserId String      @map("created_by_user_id")
+  createdAt       DateTime    @default(now()) @map("created_at")
+
+  supplier Supplier? @relation(fields: [supplierId], references: [id], onDelete: Restrict)
+
+  @@index([organizationId, date])
+  @@map("expenses")
+}
