@@ -42,6 +42,12 @@ export class StockController {
     return this.stockService.listMovements(user, { warehouseId, productId });
   }
 
+  @Get('raw-materials/forecast')
+  @RequirePermission('warehouse.view')
+  rawForecast(@CurrentUser() user: AuthenticatedUser) {
+    return this.stockService.rawForecast(user);
+  }
+
   @Post('stock-adjustments')
   @RequirePermission('warehouse.stock.edit')
   adjust(@CurrentUser() user: AuthenticatedUser, @Body() dto: StockAdjustmentDto) {

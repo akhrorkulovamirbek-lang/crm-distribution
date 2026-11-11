@@ -1,4 +1,4 @@
-import { IsIn, IsNumber, IsOptional, IsPositive, IsString, Min } from 'class-validator';
+import { IsIn, IsInt, IsNumber, IsOptional, IsPositive, IsString, Max, Min } from 'class-validator';
 
 export class CreateProductDto {
   @IsString()
@@ -46,4 +46,11 @@ export class CreateProductDto {
   @IsNumber()
   @IsPositive()
   price?: number;
+
+  /** Срок поставки сырья в днях (для прогноза закупа). */
+  @IsOptional()
+  @IsInt()
+  @Min(0)
+  @Max(365)
+  leadTimeDays?: number;
 }

@@ -229,7 +229,7 @@ export class ImportHandlersService {
           type: 'PRODUCTION_USE',
           quantity: -(p.quantity as number),
           comment: p.comment as string,
-        });
+        }, p.date ? new Date(p.date as string) : undefined);
         return;
       case 'bonuses':
         await this.bonuses.create(user, {
@@ -553,7 +553,7 @@ export class ImportHandlersService {
 
       const day = (date.value ?? today).toLocaleDateString('ru-RU', { timeZone: 'Asia/Tashkent' });
       const comment = [`Расход на производство ${day}`, cells.shift && `смена ${cells.shift}`, cells.comment].filter(Boolean).join(', ');
-      return ok({ warehouseId: warehouse.id, productId: product.id, quantity: quantity.value, comment });
+      return ok({ warehouseId: warehouse.id, productId: product.id, quantity: quantity.value, comment, date: date.value?.toISOString() ?? null });
     };
   }
 

@@ -186,6 +186,7 @@ export interface ProductRecord {
   costPrice: string | null;
   minOrderQty: string | null;
   minStock: string | null;
+  leadTimeDays: number | null;
   createdAt: string;
   updatedAt: string;
   prices: ProductPriceRecord[];
@@ -840,6 +841,24 @@ export type MoneyMethod = "CASH" | "TRANSFER";
 export const MONEY_METHOD_LABELS: Record<MoneyMethod, string> = { CASH: "Наличные", TRANSFER: "Перечисление" };
 
 /** One supplier's deliveries of one raw material. */
+export type RawForecastStatus = "OK" | "ORDER_SOON" | "ORDER_NOW" | "OUT" | "NO_DATA";
+
+/** Прогноз для закупа: средний расход за весь период списаний в производство. */
+export interface RawForecastRow {
+  product: { id: string; sku: string; name: string; unit: string; leadTimeDays: number | null };
+  onHand: number;
+  leadTimeDays: number | null;
+  totalUsed: number;
+  firstUseAt: string | null;
+  lastUseAt: string | null;
+  periodDays: number;
+  dailyUsage: number | null;
+  daysLeft: number | null;
+  runOutAt: string | null;
+  orderByAt: string | null;
+  status: RawForecastStatus;
+}
+
 export interface MaterialSupplierRow {
   supplierId: string;
   supplierName: string;
@@ -1140,7 +1159,7 @@ export const api = {
   createProduct: (accessToken: string, input: CreateProductInput) =>
     request<ProductRecord>("/products", { method: "POST", body: JSON.stringify(input) }, accessToken),
 
-  updateProduct: (accessToken: string, id: string, input: { minStock?: number | null }) =>
+  updateProduct: (accessToken: string, id: string, input: { minStock?: number | null; leadTimeDays?: number | null }) =>
     request<ProductRecord>(`/products/${id}`, { method: "PATCH", body: JSON.stringify(input) }, accessToken),
 
   getProductPrices: (accessToken: string, id: string) =>
@@ -1386,6 +1405,8 @@ export const api = {
 
   adjustSupplier: (accessToken: string, id: string, input: { amount: number; date?: string; comment: string }) =>
     request<SupplierTransactionRecord>(`/suppliers/${id}/adjustments`, { method: "POST", body: JSON.stringify(input) }, accessToken),
+
+  getRawForecast: (accessToken: string) => request<RawForecastRow[]>("/raw-materials/forecast", {}, accessToken),
 
   listSuppliersByProduct: (accessToken: string, productId: string) =>
     request<MaterialSupplierRow[]>(`/suppliers/by-product/${productId}`, {}, accessToken),

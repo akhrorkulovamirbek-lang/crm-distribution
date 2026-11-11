@@ -77,6 +77,7 @@ export class ProductsService {
           costPrice: dto.costPrice,
           minOrderQty: dto.minOrderQty,
           minStock: dto.minStock,
+          leadTimeDays: dto.leadTimeDays,
         },
       });
 

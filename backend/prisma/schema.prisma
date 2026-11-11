@@ -466,6 +466,8 @@ model Product {
   minOrderQty Decimal?      @map("min_order_qty") @db.Decimal(14, 3)
   /// §49 "низкие остатки": below this available quantity the product shows up on the dashboard.
   minStock    Decimal?      @db.Decimal(14, 3) @map("min_stock")
+  /// Сырьё: сколько дней обычно идёт поставка — прогноз закупа показывает «заказать до».
+  leadTimeDays Int?         @map("lead_time_days")
   createdAt   DateTime      @default(now()) @map("created_at")
   updatedAt   DateTime      @updatedAt @map("updated_at")
 

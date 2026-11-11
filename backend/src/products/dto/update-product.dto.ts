@@ -1,4 +1,4 @@
-import { IsEnum, IsNumber, IsOptional, IsString, Min } from 'class-validator';
+import { IsEnum, IsInt, IsNumber, IsOptional, IsString, Max, Min } from 'class-validator';
 
 const PRODUCT_STATUSES = ['ACTIVE', 'ARCHIVED'] as const;
 
@@ -40,4 +40,11 @@ export class UpdateProductDto {
   @IsNumber()
   @Min(0)
   minStock?: number | null;
+
+  /** Срок поставки сырья в днях (для прогноза закупа). */
+  @IsOptional()
+  @IsInt()
+  @Min(0)
+  @Max(365)
+  leadTimeDays?: number | null;
 }

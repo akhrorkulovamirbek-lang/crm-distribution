@@ -5,11 +5,12 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { Plus } from "lucide-react";
 import { useAuth } from "@/lib/auth-context";
-import { api, ApiError, type ProductKind, type ProductRecord, type StockRecord, type SupplierRecord, type WarehouseRecord } from "@/lib/api-client";
+import { api, ApiError, type ProductKind, type RawForecastRow, type ProductRecord, type StockRecord, type SupplierRecord, type WarehouseRecord } from "@/lib/api-client";
 import { AppHeader } from "@/components/app-header";
 import { ExportButton } from "@/components/export-button";
 import { StatusBadge } from "@/components/status-badge";
 import { formatQuantity, plural } from "@/lib/format";
+import { RawForecastTable } from "@/components/raw-forecast";
 
 /** Same fallback the dashboard uses for products with no "минимальный остаток" of their own. */
 const LOW_STOCK_FALLBACK = 10;
@@ -25,6 +26,7 @@ export default function WarehousesPage() {
   const [warehouses, setWarehouses] = useState<WarehouseRecord[]>([]);
   const [stocks, setStocks] = useState<StockRecord[] | null>(null);
   const [products, setProducts] = useState<ProductRecord[]>([]);
+  const [forecast, setForecast] = useState<RawForecastRow[] | null>(null);
   const [listError, setListError] = useState<string | null>(null);
 
   const [tab, setTab] = useState<ProductKind>("FINISHED");
@@ -60,6 +62,7 @@ export default function WarehousesPage() {
       .listStocks(accessToken)
       .then(setStocks)
       .catch((err) => setListError(errorText(err, "Ошибка загрузки")));
+    api.getRawForecast(accessToken).then(setForecast).catch(() => undefined);
   }, [accessToken]);
 
   useEffect(load, [load]);
@@ -343,6 +346,19 @@ export default function WarehousesPage() {
       )}
 
       {listError && <p className="neg">{listError}</p>}
+
+      {isRaw && forecast && (
+        <section style={{ marginBottom: 24 }}>
+          <h3 style={{ fontSize: 16, marginBottom: 4 }}>Прогноз для закупа</h3>
+          <p className="small" style={{ marginBottom: 10 }}>
+            Расход в день — среднее за весь период с первого списания в производство (отчёты смены и «Списать в производство»).
+            Остаток — по всем складам. «Заказать до» = дата окончания минус срок поставки (задаётся в карточке сырья).
+          </p>
+          <RawForecastTable rows={forecast} />
+        </section>
+      )}
+
+      {isRaw && forecast && <h3 style={{ fontSize: 16, marginBottom: 10 }}>Остатки по складам</h3>}
 
       <table className="tight">
         <thead>

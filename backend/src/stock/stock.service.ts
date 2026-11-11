@@ -48,7 +48,11 @@ export class StockService {
     });
   }
 
-  async adjust(user: AuthenticatedUser, dto: StockAdjustmentDto) {
+  /**
+   * `occurredAt` — only for imports of past events (a shift report for an earlier day), so the
+   * movement lands on that day and the raw-material forecast sees real daily usage.
+   */
+  async adjust(user: AuthenticatedUser, dto: StockAdjustmentDto, occurredAt?: Date) {
     if ((dto.type === 'INITIAL' || dto.type === 'RECEIPT') && dto.quantity <= 0) {
       throw new BadRequestException(`${dto.type} должен быть положительным`);
     }
@@ -91,6 +95,7 @@ export class StockService {
           quantity: dto.quantity,
           comment: dto.comment,
           createdByUserId: user.id,
+          ...(occurredAt && occurredAt < new Date() ? { createdAt: occurredAt } : {}),
         },
       });
 
@@ -107,6 +112,66 @@ export class StockService {
     });
 
     return withAvailable(result.stock);
+  }
+
+  /**
+   * Прогноз для закупа сырья: средний расход в день за весь период с первого списания в
+   * производство (PRODUCTION_USE), на сколько дней хватит остатка по всем складам, когда
+   * закончится и — с учётом срока поставки — до какого дня нужно заказать.
+   */
+  async rawForecast(user: AuthenticatedUser) {
+    const organizationId = user.organizationId;
+    const [products, stocks, usage] = await Promise.all([
+      this.prisma.product.findMany({
+        where: { organizationId, kind: 'RAW', status: 'ACTIVE' },
+        select: { id: true, sku: true, name: true, unit: true, leadTimeDays: true },
+        orderBy: { name: 'asc' },
+      }),
+      this.prisma.stock.groupBy({
+        by: ['productId'],
+        where: { warehouse: { organizationId }, product: { kind: 'RAW' } },
+        _sum: { quantityOnHand: true },
+      }),
+      this.prisma.stockMovement.groupBy({
+        by: ['productId'],
+        where: { warehouse: { organizationId }, type: 'PRODUCTION_USE' },
+        _sum: { quantity: true },
+        _min: { createdAt: true },
+        _max: { createdAt: true },
+      }),
+    ]);
+    const onHandBy = new Map(stocks.map((s) => [s.productId, s._sum.quantityOnHand?.toNumber() ?? 0]));
+    const usageBy = new Map(usage.map((u) => [u.productId, u]));
+    const now = new Date();
+    const DAY = 86_400_000;
+    const addDays = (days: number) => new Date(now.getTime() + days * DAY);
+
+    return products.map((p) => {
+      const onHand = onHandBy.get(p.id) ?? 0;
+      const u = usageBy.get(p.id);
+      const used = u ? -(u._sum.quantity?.toNumber() ?? 0) : 0;
+      const leadTimeDays = p.leadTimeDays ?? null;
+      const base = { product: p, onHand, leadTimeDays, totalUsed: used, firstUseAt: u?._min.createdAt ?? null, lastUseAt: u?._max.createdAt ?? null };
+
+      if (!u || used <= 0) {
+        return { ...base, periodDays: 0, dailyUsage: null, daysLeft: null, runOutAt: null, orderByAt: null, status: onHand <= 0 ? ('OUT' as const) : ('NO_DATA' as const) };
+      }
+      const periodDays = Math.max(1, Math.floor((now.getTime() - u._min.createdAt!.getTime()) / DAY) + 1);
+      const dailyUsage = used / periodDays;
+      const daysLeft = Math.floor(onHand / dailyUsage);
+      const daysToOrder = daysLeft - (leadTimeDays ?? 0);
+      const status =
+        onHand <= 0 ? ('OUT' as const) : daysToOrder <= 0 ? ('ORDER_NOW' as const) : daysToOrder <= 7 ? ('ORDER_SOON' as const) : ('OK' as const);
+      return {
+        ...base,
+        periodDays,
+        dailyUsage: Math.round(dailyUsage * 1000) / 1000,
+        daysLeft,
+        runOutAt: addDays(daysLeft),
+        orderByAt: leadTimeDays != null ? addDays(Math.max(0, daysToOrder)) : null,
+        status,
+      };
+    });
   }
 
   /** For use inside another service's own transaction (e.g. OrdersService.confirm). */

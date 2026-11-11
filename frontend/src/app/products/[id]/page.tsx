@@ -4,9 +4,11 @@ import { Suspense, useCallback, useEffect, useState, type FormEvent } from "reac
 import { useParams, useRouter } from "next/navigation";
 import { useAuth } from "@/lib/auth-context";
 import Link from "next/link";
-import { api, ApiError, type MaterialSupplierRow, type ProductPriceRecord, type ProductRecord } from "@/lib/api-client";
+import { api, ApiError, type MaterialSupplierRow, type ProductPriceRecord, type ProductRecord, type RawForecastRow } from "@/lib/api-client";
 import { formatDateTime, formatMoney, formatQuantity } from "@/lib/format";
 import { AppHeader } from "@/components/app-header";
+import { StatusBadge } from "@/components/status-badge";
+import { FORECAST_STATUS, daysText, shortDate } from "@/components/raw-forecast";
 import { StoredImage, UploadButton } from "@/components/file-controls";
 import { cellStyle, compactButtonStyle, formRowStyle, infoLineStyle, inputStyle, labelStyle, primaryButtonStyle, secondaryButtonStyle } from "@/lib/ui-styles";
 
@@ -36,6 +38,10 @@ function ProductDetailContent() {
   const [priceHistory, setPriceHistory] = useState<ProductPriceRecord[]>([]);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [materialSuppliers, setMaterialSuppliers] = useState<MaterialSupplierRow[] | null>(null);
+  const [forecast, setForecast] = useState<RawForecastRow | null>(null);
+  const [editingLeadTime, setEditingLeadTime] = useState(false);
+  const [leadTimeInput, setLeadTimeInput] = useState("");
+  const [leadTimeError, setLeadTimeError] = useState<string | null>(null);
 
   const [showPriceForm, setShowPriceForm] = useState(false);
   const [newPrice, setNewPrice] = useState("");
@@ -71,6 +77,28 @@ function ProductDetailContent() {
     if (!accessToken || !isRaw || !can("suppliers.view")) return;
     api.listSuppliersByProduct(accessToken, params.id).then(setMaterialSuppliers).catch(() => undefined);
   }, [accessToken, isRaw, can, params.id]);
+
+  const loadForecast = useCallback(() => {
+    if (!accessToken || !isRaw || !can("warehouse.view")) return;
+    api
+      .getRawForecast(accessToken)
+      .then((rows) => setForecast(rows.find((r) => r.product.id === params.id) ?? null))
+      .catch(() => undefined);
+  }, [accessToken, isRaw, can, params.id]);
+  useEffect(loadForecast, [loadForecast]);
+
+  async function handleSaveLeadTime(e: FormEvent) {
+    e.preventDefault();
+    if (!accessToken) return;
+    setLeadTimeError(null);
+    try {
+      setProduct(await api.updateProduct(accessToken, params.id, { leadTimeDays: leadTimeInput === "" ? null : Number(leadTimeInput) }));
+      setEditingLeadTime(false);
+      loadForecast();
+    } catch (err) {
+      setLeadTimeError(err instanceof ApiError ? err.message : "Не удалось сохранить");
+    }
+  }
 
   async function handleAddPrice(e: FormEvent) {
     e.preventDefault();
@@ -187,6 +215,77 @@ function ProductDetailContent() {
             <p style={{ fontSize: 12, opacity: 0.65, marginTop: 4 }}>
               Когда доступно меньше минимального остатка, товар появляется на Dashboard в блоке «Низкие остатки».
             </p>
+
+            {isRaw && (
+              <div style={{ marginTop: 14, paddingTop: 12, borderTop: "1px solid var(--border)" }}>
+                {editingLeadTime ? (
+                  <form onSubmit={handleSaveLeadTime} style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
+                    <span style={{ fontSize: 14 }}>Срок поставки, дней:</span>
+                    <input
+                      type="number"
+                      min="0"
+                      max="365"
+                      step="1"
+                      value={leadTimeInput}
+                      onChange={(e) => setLeadTimeInput(e.target.value)}
+                      placeholder="не задан"
+                      style={{ ...inputStyle, width: 100 }}
+                    />
+                    <button type="submit" style={primaryButtonStyle}>
+                      Сохранить
+                    </button>
+                    <button type="button" onClick={() => setEditingLeadTime(false)} style={secondaryButtonStyle}>
+                      Отмена
+                    </button>
+                    {leadTimeError && <span style={{ color: "var(--danger)", fontSize: 13 }}>{leadTimeError}</span>}
+                  </form>
+                ) : (
+                  <p style={infoLineStyle}>
+                    Срок поставки: {product.leadTimeDays != null ? daysText(product.leadTimeDays) : "не задан"}{" "}
+                    {can("products.edit") && (
+                      <button
+                        onClick={() => {
+                          setLeadTimeInput(product.leadTimeDays != null ? String(product.leadTimeDays) : "");
+                          setLeadTimeError(null);
+                          setEditingLeadTime(true);
+                        }}
+                        style={compactButtonStyle}
+                      >
+                        Изменить
+                      </button>
+                    )}
+                  </p>
+                )}
+                {forecast && (
+                  <div style={{ marginTop: 8 }}>
+                    <p style={infoLineStyle}>
+                      <StatusBadge tone={FORECAST_STATUS[forecast.status].tone}>{FORECAST_STATUS[forecast.status].label}</StatusBadge>
+                    </p>
+                    {forecast.dailyUsage != null ? (
+                      <>
+                        <p style={infoLineStyle}>
+                          Расход в день: {formatQuantity(forecast.dailyUsage)} {product.unit} (среднее за {daysText(forecast.periodDays)},
+                          всего {formatQuantity(forecast.totalUsed)} {product.unit})
+                        </p>
+                        <p style={infoLineStyle}>
+                          Остаток {formatQuantity(forecast.onHand)} {product.unit} — хватит на <b>{daysText(forecast.daysLeft ?? 0)}</b>
+                          {forecast.runOutAt && <>, закончится ≈ {shortDate(forecast.runOutAt)}</>}
+                        </p>
+                        {forecast.orderByAt && (
+                          <p style={infoLineStyle}>
+                            Заказать до: <b>{forecast.status === "ORDER_NOW" ? "уже пора" : shortDate(forecast.orderByAt)}</b>
+                          </p>
+                        )}
+                      </>
+                    ) : (
+                      <p style={{ fontSize: 12, opacity: 0.65 }}>
+                        Прогноз появится после первого списания в производство (отчёт смены или «Списать в производство» на складе).
+                      </p>
+                    )}
+                  </div>
+                )}
+              </div>
+            )}
           </section>
 
           {isRaw && materialSuppliers && (
