@@ -5,7 +5,7 @@ import { RequirePermission } from '../permissions/require-permission.decorator.j
 import { CurrentUser } from '../common/decorators/current-user.decorator.js';
 import type { AuthenticatedUser } from '../auth/strategies/jwt.strategy.js';
 import { SuppliersService } from './suppliers.service.js';
-import { CreateExpenseDto, CreateSupplierDto, PurchaseDto, SupplierAdjustmentDto, SupplierPaymentDto, UpdateSupplierDto } from './dto/supplier.dto.js';
+import { CreateExpenseDto, CreateSupplierDto, PurchaseDto, SupplierAdjustmentDto, SupplierGoodsPaymentDto, SupplierPaymentDto, UpdateSupplierDto } from './dto/supplier.dto.js';
 
 @Controller()
 @UseGuards(JwtAuthGuard, PermissionsGuard)
@@ -22,6 +22,18 @@ export class SuppliersController {
   @RequirePermission('suppliers.edit')
   create(@CurrentUser() user: AuthenticatedUser, @Body() dto: CreateSupplierDto) {
     return this.suppliers.create(user, dto);
+  }
+
+  @Get('suppliers/by-product/:productId')
+  @RequirePermission('suppliers.view')
+  byProduct(@CurrentUser() user: AuthenticatedUser, @Param('productId') productId: string) {
+    return this.suppliers.byProduct(user, productId);
+  }
+
+  @Post('suppliers/:id/goods-payments')
+  @RequirePermission('suppliers.edit')
+  payWithGoods(@CurrentUser() user: AuthenticatedUser, @Param('id') id: string, @Body() dto: SupplierGoodsPaymentDto) {
+    return this.suppliers.payWithGoods(user, id, dto);
   }
 
   @Patch('suppliers/:id')

@@ -3,7 +3,9 @@
 import { Suspense, useCallback, useEffect, useState, type FormEvent } from "react";
 import { useParams, useRouter } from "next/navigation";
 import { useAuth } from "@/lib/auth-context";
-import { api, ApiError, type ProductPriceRecord, type ProductRecord } from "@/lib/api-client";
+import Link from "next/link";
+import { api, ApiError, type MaterialSupplierRow, type ProductPriceRecord, type ProductRecord } from "@/lib/api-client";
+import { formatDateTime, formatMoney, formatQuantity } from "@/lib/format";
 import { AppHeader } from "@/components/app-header";
 import { StoredImage, UploadButton } from "@/components/file-controls";
 import { cellStyle, compactButtonStyle, formRowStyle, infoLineStyle, inputStyle, labelStyle, primaryButtonStyle, secondaryButtonStyle } from "@/lib/ui-styles";
@@ -33,6 +35,7 @@ function ProductDetailContent() {
   const [minStockError, setMinStockError] = useState<string | null>(null);
   const [priceHistory, setPriceHistory] = useState<ProductPriceRecord[]>([]);
   const [loadError, setLoadError] = useState<string | null>(null);
+  const [materialSuppliers, setMaterialSuppliers] = useState<MaterialSupplierRow[] | null>(null);
 
   const [showPriceForm, setShowPriceForm] = useState(false);
   const [newPrice, setNewPrice] = useState("");
@@ -61,6 +64,13 @@ function ProductDetailContent() {
 
   useEffect(load, [load]);
   useEffect(loadPriceHistory, [loadPriceHistory]);
+
+  // for сырьё: who brings it
+  const isRaw = product?.kind === "RAW";
+  useEffect(() => {
+    if (!accessToken || !isRaw || !can("suppliers.view")) return;
+    api.listSuppliersByProduct(accessToken, params.id).then(setMaterialSuppliers).catch(() => undefined);
+  }, [accessToken, isRaw, can, params.id]);
 
   async function handleAddPrice(e: FormEvent) {
     e.preventDefault();
@@ -178,6 +188,50 @@ function ProductDetailContent() {
               Когда доступно меньше минимального остатка, товар появляется на Dashboard в блоке «Низкие остатки».
             </p>
           </section>
+
+          {isRaw && materialSuppliers && (
+            <section style={{ marginBottom: 32 }}>
+              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 12 }}>
+                <h3 style={{ fontSize: 16 }}>Поставщики этого сырья</h3>
+                <Link href="/suppliers" style={{ textDecoration: "underline", fontSize: 14 }}>
+                  Все поставщики
+                </Link>
+              </div>
+              <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 14 }}>
+                <thead>
+                  <tr style={{ textAlign: "left", borderBottom: "1px solid var(--border-strong)" }}>
+                    <th style={cellStyle}>Поставщик</th>
+                    <th style={{ ...cellStyle, textAlign: "right" }}>Привезли всего</th>
+                    <th style={{ ...cellStyle, textAlign: "right" }}>На сумму</th>
+                    <th style={{ ...cellStyle, textAlign: "right" }}>Средняя цена</th>
+                    <th style={{ ...cellStyle, textAlign: "right" }}>Поставок</th>
+                    <th style={cellStyle}>Последняя</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {materialSuppliers.map((r) => (
+                    <tr key={r.supplierId} style={{ borderBottom: "1px solid var(--border)" }}>
+                      <td style={cellStyle}>{r.supplierName}</td>
+                      <td style={{ ...cellStyle, textAlign: "right" }}>
+                        {formatQuantity(r.quantity)} {product.unit}
+                      </td>
+                      <td style={{ ...cellStyle, textAlign: "right" }}>{formatMoney(r.amount)}</td>
+                      <td style={{ ...cellStyle, textAlign: "right" }}>{r.averagePrice !== null ? `${formatMoney(r.averagePrice)} / ${product.unit}` : "—"}</td>
+                      <td style={{ ...cellStyle, textAlign: "right" }}>{r.deliveries}</td>
+                      <td style={cellStyle}>{r.lastDeliveryAt ? formatDateTime(r.lastDeliveryAt) : "—"}</td>
+                    </tr>
+                  ))}
+                  {materialSuppliers.length === 0 && (
+                    <tr>
+                      <td style={cellStyle} colSpan={6}>
+                        Приходов этого сырья от поставщиков ещё не было. Приход записывается на странице «Поставщики».
+                      </td>
+                    </tr>
+                  )}
+                </tbody>
+              </table>
+            </section>
+          )}
 
           <section>
             <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 12 }}>

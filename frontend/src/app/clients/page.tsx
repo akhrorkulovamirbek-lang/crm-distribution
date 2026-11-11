@@ -21,6 +21,8 @@ const INACTIVE_LABELS: Record<string, string> = {
 };
 
 function stateBadge(row: ClientOverviewRow): { tone: BadgeTone; label: string } {
+  // a dealer's customer never orders from us directly — "no orders" would be misleading
+  if (row.dealer && row.state === "idle") return { tone: "neutral", label: "Через дилера" };
   const byState: Record<ClientState, { tone: BadgeTone; label: string }> = {
     limit_exceeded: { tone: "danger", label: "Лимит превышен" },
     overdue: { tone: "warning", label: "Есть просрочка" },
@@ -41,7 +43,7 @@ function pageList(current: number, count: number): (number | "gap")[] {
   return pages.flatMap((page, index) => (index > 0 && page - pages[index - 1] > 1 ? ["gap" as const, page] : [page]));
 }
 
-type ColKey = "name" | "phone" | "type" | "region" | "manager" | "entities" | "bought" | "paid" | "debt" | "overdue" | "limit" | "bonus" | "state";
+type ColKey = "name" | "phone" | "type" | "dealer" | "region" | "manager" | "entities" | "bought" | "paid" | "debt" | "overdue" | "limit" | "bonus" | "state";
 type Filters = Partial<Record<ColKey, ColumnFilterValue>>;
 
 /** Only active clients until the user asks for more. */
@@ -59,6 +61,8 @@ function textOf(r: ClientOverviewRow, key: ColKey): string {
       return r.phone ?? "Не указан";
     case "type":
       return r.clientType ? CLIENT_TYPE_LABELS[r.clientType] : "Не указан";
+    case "dealer":
+      return r.dealer ? r.dealer.name : r.dealerClientCount > 0 ? "Сам дилер" : "Напрямую";
     case "region":
       return r.region.name;
     case "manager":
@@ -149,6 +153,21 @@ function applyFilters(rows: ClientOverviewRow[], filters: Filters, skip?: ColKey
 function sortRows(rows: ClientOverviewRow[], sort: { key: ColKey; dir: 1 | -1 }): ClientOverviewRow[] {
   const numeric = NUMERIC.includes(sort.key);
   return [...rows].sort((a, b) => sort.dir * (numeric ? numberOf(a, sort.key) - numberOf(b, sort.key) : textOf(a, sort.key).localeCompare(textOf(b, sort.key), "ru")));
+}
+
+/** Each dealer's customers right under the dealer (when the dealer is in the list too), so the
+ * list reads as a tree; everyone else keeps the sort order. */
+function groupUnderDealers(rows: ClientOverviewRow[]): { row: ClientOverviewRow; nested: boolean }[] {
+  const present = new Set(rows.map((r) => r.id));
+  const byDealer = new Map<string, ClientOverviewRow[]>();
+  for (const r of rows) if (r.dealer && present.has(r.dealer.id)) byDealer.set(r.dealer.id, [...(byDealer.get(r.dealer.id) ?? []), r]);
+  const out: { row: ClientOverviewRow; nested: boolean }[] = [];
+  for (const r of rows) {
+    if (r.dealer && present.has(r.dealer.id)) continue;
+    out.push({ row: r, nested: false });
+    for (const child of byDealer.get(r.id) ?? []) out.push({ row: child, nested: true });
+  }
+  return out;
 }
 
 /** What a header's dropdown offers for `key`, counted over the rows the other filters leave. */
@@ -250,9 +269,10 @@ export default function ClientsPage() {
   const seesBonuses = can("bonuses.view");
   const all = overview?.items ?? [];
   const rows = sortRows(applyFilters(all, filters), sort);
+  const tree = groupUnderDealers(rows);
   const pageCount = Math.max(1, Math.ceil(rows.length / PAGE_SIZE));
   const currentPage = Math.min(page, pageCount);
-  const shown = rows.slice((currentPage - 1) * PAGE_SIZE, currentPage * PAGE_SIZE);
+  const shown = tree.slice((currentPage - 1) * PAGE_SIZE, currentPage * PAGE_SIZE);
   const totals = {
     bought: rows.reduce((sum, r) => sum + (r.bought ?? 0), 0),
     tonnes: rows.reduce((sum, r) => sum + (r.boughtTonnes ?? 0), 0),
@@ -267,6 +287,7 @@ export default function ClientsPage() {
     { key: "name", label: "Клиент", show: true },
     { key: "phone", label: "Телефон", show: true },
     { key: "type", label: "Тип", show: true },
+    { key: "dealer", label: "Дилер", show: true },
     { key: "region", label: "Регион", show: true },
     { key: "manager", label: "Менеджер", show: true },
     { key: "entities", label: "Юрлиц", show: true },
@@ -404,17 +425,25 @@ export default function ClientsPage() {
             </tr>
           </thead>
           <tbody>
-            {shown.map((row) => {
+            {shown.map(({ row, nested }) => {
               const badge = stateBadge(row);
               const debt = row.debt;
               return (
                 <tr key={row.id} className="click" onClick={() => router.push(`/clients/${row.id}`)}>
-                  <td>
+                  <td style={nested ? { paddingLeft: 30 } : undefined}>
+                    {nested && (
+                      <span className="small" aria-hidden style={{ marginLeft: -16, marginRight: 4 }}>
+                        └
+                      </span>
+                    )}
                     {/* a real link too, so the row works from the keyboard and "open in new tab" */}
                     <Link href={`/clients/${row.id}`} className="row-link" onClick={(e) => e.stopPropagation()}>
                       {row.name}
                     </Link>
-                    <div className="small">{row.inns.length ? `ИНН ${row.inns.join(", ")}` : "юрлиц нет"}</div>
+                    <div className="small">
+                      {row.inns.length ? `ИНН ${row.inns.join(", ")}` : "юрлиц нет"}
+                      {row.dealerClientCount > 0 && ` · ${plural(row.dealerClientCount, ["клиент", "клиента", "клиентов"])} у дилера`}
+                    </div>
                   </td>
                   <td>
                     {row.phone ? (
@@ -426,6 +455,15 @@ export default function ClientsPage() {
                     )}
                   </td>
                   <td>{row.clientType ? CLIENT_TYPE_LABELS[row.clientType] : "—"}</td>
+                  <td>
+                    {row.dealer ? (
+                      <Link href={`/clients/${row.dealer.id}`} onClick={(e) => e.stopPropagation()}>
+                        {row.dealer.name}
+                      </Link>
+                    ) : (
+                      "—"
+                    )}
+                  </td>
                   <td>{row.region.name}</td>
                   <td>{row.assignedManager.fullName}</td>
                   <td className="num">{row.legalEntityCount}</td>
@@ -492,7 +530,7 @@ export default function ClientsPage() {
           {rows.length > 0 && (seesSales || seesDebt) && (
             <tfoot>
               <tr>
-                <td colSpan={6}>
+                <td colSpan={7}>
                   <strong>Итого по {plural(rows.length, ["клиенту", "клиентам", "клиентам"])}</strong>
                 </td>
                 {seesSales && (

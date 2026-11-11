@@ -130,3 +130,31 @@ export class CreateExpenseDto {
   @MaxLength(500)
   comment?: string;
 }
+
+/** Paying a supplier with our own product (цемент): it leaves the warehouse and the debt to the
+ * supplier goes down by quantity × price. No money moves. */
+export class SupplierGoodsPaymentDto {
+  @IsString()
+  productId: string;
+
+  @IsString()
+  warehouseId: string;
+
+  @IsNumber({ maxDecimalPlaces: 3 })
+  @IsPositive()
+  quantity: number;
+
+  /** Price per unit agreed with the supplier. */
+  @IsNumber({ maxDecimalPlaces: 2 })
+  @IsPositive()
+  price: number;
+
+  @IsOptional()
+  @IsDateString()
+  date?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(500)
+  comment?: string;
+}

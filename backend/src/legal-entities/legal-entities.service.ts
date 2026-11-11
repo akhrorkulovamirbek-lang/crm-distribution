@@ -41,7 +41,8 @@ export class LegalEntitiesService {
         bank: dto.bank,
         mfo: dto.mfo,
         contractNumber: dto.contractNumber,
-        contractDate: dto.contractDate,
+        // "2026-01-15" passes @IsDateString but Prisma wants a full DateTime
+        contractDate: dto.contractDate ? new Date(dto.contractDate) : undefined,
       },
     });
 
@@ -59,7 +60,7 @@ export class LegalEntitiesService {
 
   async update(user: AuthenticatedUser, id: string, dto: UpdateLegalEntityDto) {
     const before = await this.findOne(user, id, 'clients.edit');
-    const entity = await this.prisma.legalEntity.update({ where: { id }, data: dto });
+    const entity = await this.prisma.legalEntity.update({ where: { id }, data: { ...dto, ...(dto.contractDate !== undefined ? { contractDate: dto.contractDate ? new Date(dto.contractDate) : null } : {}) } });
 
     await this.audit.record({
       organizationId: user.organizationId,

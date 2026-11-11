@@ -23,6 +23,8 @@ import { formatMoney, formatQuantity } from "@/lib/format";
 interface DraftItem {
   productId: string;
   quantity: string;
+  /** The price agreed with this client; "" — the price list. */
+  price: string;
 }
 
 /** Wait this long after the last change before recalculating the limit. */
@@ -45,7 +47,7 @@ export default function NewOrderPage() {
   const [outletId, setOutletId] = useState("");
   const [warehouseId, setWarehouseId] = useState("");
   const [stocks, setStocks] = useState<{ warehouseId: string; rows: StockRecord[] } | null>(null);
-  const [items, setItems] = useState<DraftItem[]>([{ productId: "", quantity: "" }]);
+  const [items, setItems] = useState<DraftItem[]>([{ productId: "", quantity: "", price: "" }]);
   const [comment, setComment] = useState("");
   const [vehicleNumber, setVehicleNumber] = useState("");
   const [packaging, setPackaging] = useState<OrderPackaging | "">("");
@@ -63,7 +65,11 @@ export default function NewOrderPage() {
 
   useEffect(() => {
     if (!accessToken) return;
-    api.listClients(accessToken, { status: "ACTIVE" }).then(setClients).catch(() => undefined);
+    // a dealer's own customers buy through the dealer — the order goes on the dealer
+    api
+      .listClients(accessToken, { status: "ACTIVE" })
+      .then((list) => setClients(list.filter((c) => !c.dealerId)))
+      .catch(() => undefined);
     api.listWarehouses(accessToken).then(setWarehouses).catch(() => undefined);
     api.listProducts(accessToken, { status: "ACTIVE", kind: "FINISHED" }).then(setProducts).catch(() => undefined);
   }, [accessToken]);
@@ -114,7 +120,11 @@ export default function NewOrderPage() {
 
   const filledItems = items
     .filter((item) => item.productId && Number(item.quantity) > 0)
-    .map((item) => ({ productId: item.productId, quantity: Number(item.quantity) }));
+    .map((item) => ({
+      productId: item.productId,
+      quantity: Number(item.quantity),
+      ...(Number(item.price) > 0 ? { price: Number(item.price) } : {}),
+    }));
   const previewKey = legalEntityId ? `${legalEntityId}|${JSON.stringify(filledItems)}` : "";
 
   useEffect(() => {
@@ -157,9 +167,10 @@ export default function NewOrderPage() {
   const rows = items.map((item) => {
     const product = productById.get(item.productId);
     const quantity = Number(item.quantity) || 0;
-    const price = product?.prices[0] ? Number(product.prices[0].price) : null;
+    const listPrice = product?.prices[0] ? Number(product.prices[0].price) : null;
+    const price = Number(item.price) > 0 ? Number(item.price) : listPrice;
     const available = product && availableByProduct ? (availableByProduct.get(product.id) ?? 0) : null;
-    return { item, product, quantity, price, available, sum: price !== null ? price * quantity : null, short: available !== null && quantity > available };
+    return { item, product, quantity, price, listPrice, available, sum: price !== null ? price * quantity : null, short: available !== null && quantity > available };
   });
   const anyShort = rows.some((row) => row.short);
   const orderTotal = rows.reduce((sum, row) => sum + (row.sum ?? 0), 0);
@@ -304,7 +315,7 @@ export default function NewOrderPage() {
                     <select
                       className="input"
                       value={row.item.productId}
-                      onChange={(e) => updateItem(index, { productId: e.target.value })}
+                      onChange={(e) => updateItem(index, { productId: e.target.value, price: "" })}
                       aria-label={`Товар, строка ${index + 1}`}
                     >
                       <option value="" disabled>
@@ -338,7 +349,28 @@ export default function NewOrderPage() {
                       style={{ width: 104, textAlign: "right" }}
                     />
                   </td>
-                  <td className="num">{row.price !== null ? formatMoney(row.price) : "—"}</td>
+                  <td className="num">
+                    {row.product ? (
+                      <>
+                        <input
+                          className="input"
+                          type="number"
+                          min="0"
+                          step="0.01"
+                          value={row.item.price}
+                          placeholder={row.listPrice !== null ? String(row.listPrice) : "цена"}
+                          onChange={(e) => updateItem(index, { price: e.target.value })}
+                          aria-label={`Цена, строка ${index + 1}`}
+                          style={{ width: 120, textAlign: "right" }}
+                        />
+                        {row.listPrice !== null && row.price !== row.listPrice && (
+                          <div className="small">по прайсу {formatMoney(row.listPrice)}</div>
+                        )}
+                      </>
+                    ) : (
+                      "—"
+                    )}
+                  </td>
                   <td className="num">{row.sum ? formatMoney(row.sum) : "—"}</td>
                   <td>
                     {items.length > 1 && (
@@ -351,7 +383,7 @@ export default function NewOrderPage() {
               ))}
               <tr>
                 <td colSpan={6}>
-                  <button type="button" className="btn ghost" onClick={() => setItems((prev) => [...prev, { productId: "", quantity: "" }])}>
+                  <button type="button" className="btn ghost" onClick={() => setItems((prev) => [...prev, { productId: "", quantity: "", price: "" }])}>
                     + Добавить товар
                   </button>
                 </td>

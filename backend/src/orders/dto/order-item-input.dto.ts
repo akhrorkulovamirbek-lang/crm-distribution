@@ -1,4 +1,4 @@
-import { IsNumber, IsPositive, IsString } from 'class-validator';
+import { IsNumber, IsOptional, IsPositive, IsString } from 'class-validator';
 
 export class OrderItemInputDto {
   @IsString()
@@ -7,4 +7,10 @@ export class OrderItemInputDto {
   @IsNumber()
   @IsPositive()
   quantity: number;
+
+  /** The price agreed with this client (dealers each get their own). Omitted — the price list. */
+  @IsOptional()
+  @IsNumber({ maxDecimalPlaces: 2 })
+  @IsPositive()
+  price?: number;
 }

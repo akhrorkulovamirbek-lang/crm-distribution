@@ -62,6 +62,15 @@ function ClientDetailContent() {
   // null = not loaded or not permitted (bonuses.view) — the line is simply hidden then.
   const [bonuses, setBonuses] = useState<ClientBonusBalance[] | null>(null);
 
+  // every client, for the dealer pickers (only loaded for those who may edit)
+  const [allClients, setAllClients] = useState<ClientRecord[]>([]);
+  const [dealerError, setDealerError] = useState<string | null>(null);
+  const [showSubForm, setShowSubForm] = useState(false);
+  const [subName, setSubName] = useState("");
+  const [subPhone, setSubPhone] = useState("");
+  const [subAttachId, setSubAttachId] = useState("");
+  const [isSubmittingSub, setIsSubmittingSub] = useState(false);
+
   const [outlets, setOutlets] = useState<OutletRecord[]>([]);
   const [showOutletForm, setShowOutletForm] = useState(false);
   const [outletName, setOutletName] = useState("");
@@ -91,6 +100,50 @@ function ClientDetailContent() {
 
   useEffect(load, [load]);
   useEffect(loadOutlets, [loadOutlets]);
+
+  const loadAllClients = useCallback(() => {
+    if (!accessToken || !can("clients.edit")) return;
+    api.listClients(accessToken).then(setAllClients).catch(() => undefined);
+  }, [accessToken, can]);
+  useEffect(loadAllClients, [loadAllClients]);
+
+  async function setDealer(clientId: string, dealerId: string | null) {
+    if (!accessToken) return;
+    setDealerError(null);
+    try {
+      await api.updateClient(accessToken, clientId, { dealerId });
+      load();
+      loadAllClients();
+    } catch (err) {
+      setDealerError(err instanceof ApiError ? err.message : "Не удалось сохранить");
+    }
+  }
+
+  async function handleCreateSub(e: FormEvent) {
+    e.preventDefault();
+    if (!accessToken || !client) return;
+    setDealerError(null);
+    setIsSubmittingSub(true);
+    try {
+      // the dealer's customer lives in the dealer's region, with the dealer's manager
+      await api.createClient(accessToken, {
+        name: subName,
+        phone: subPhone || undefined,
+        regionId: client.regionId,
+        assignedManagerId: client.assignedManagerId,
+        dealerId: client.id,
+      });
+      setSubName("");
+      setSubPhone("");
+      setShowSubForm(false);
+      load();
+      loadAllClients();
+    } catch (err) {
+      setDealerError(err instanceof ApiError ? err.message : "Не удалось добавить клиента");
+    } finally {
+      setIsSubmittingSub(false);
+    }
+  }
 
   useEffect(() => {
     if (!accessToken) return;
@@ -250,6 +303,42 @@ function ClientDetailContent() {
                   (client.clientType && CLIENT_TYPE_LABELS[client.clientType]) ?? "не указан"
                 )}
               </p>
+              {(client.dealer || (client.clientType !== "DEALER" && (client.dealerClients ?? []).length === 0)) && (
+                <p style={infoLineStyle}>
+                  Дилер:{" "}
+                  {can("clients.edit") ? (
+                    <select
+                      value={client.dealerId ?? ""}
+                      onChange={(e) => setDealer(client.id, e.target.value || null)}
+                      className="input"
+                      style={{ display: "inline-block", width: "auto", height: 34, padding: "0 10px" }}
+                    >
+                      <option value="">нет — наш прямой клиент</option>
+                      {allClients
+                        .filter((c) => c.clientType === "DEALER" && !c.dealerId && c.id !== client.id)
+                        .map((c) => (
+                          <option key={c.id} value={c.id}>
+                            {c.name}
+                          </option>
+                        ))}
+                    </select>
+                  ) : (
+                    !client.dealer && "нет — наш прямой клиент"
+                  )}
+                  {client.dealer && (
+                    <>
+                      {" "}
+                      <Link href={`/clients/${client.dealer.id}`} style={{ textDecoration: "underline" }}>
+                        {can("clients.edit") ? "открыть" : client.dealer.name}
+                      </Link>
+                    </>
+                  )}
+                </p>
+              )}
+              {client.dealer && (
+                <p style={{ ...infoLineStyle, color: "var(--muted, #666)" }}>Заказы, оплаты и долг — через дилера «{client.dealer.name}».</p>
+              )}
+              {dealerError && <p style={{ color: "var(--danger)" }}>{dealerError}</p>}
               <p style={infoLineStyle}>Менеджер: {client.assignedManager.fullName}</p>
               <p style={infoLineStyle}>Статус: {STATUS_LABELS[client.status]}</p>
               {client.phone && <p style={infoLineStyle}>Телефон: {client.phone}</p>}
@@ -270,6 +359,106 @@ function ClientDetailContent() {
               </button>
             )}
           </section>
+
+          {client.clientType === "DEALER" && !client.dealer && (
+            <section style={{ marginBottom: 32 }}>
+              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 12, gap: 12, flexWrap: "wrap" }}>
+                <h3 style={{ fontSize: 16 }}>Клиенты дилера ({(client.dealerClients ?? []).length})</h3>
+                {can("clients.create") && (
+                  <button onClick={() => setShowSubForm((v) => !v)} style={primaryButtonStyle}>
+                    + Добавить клиента дилера
+                  </button>
+                )}
+              </div>
+
+              {showSubForm && (
+                <form onSubmit={handleCreateSub} style={formRowStyle}>
+                  <label style={labelStyle}>
+                    Название
+                    <input value={subName} onChange={(e) => setSubName(e.target.value)} required style={inputStyle} />
+                  </label>
+                  <label style={labelStyle}>
+                    Телефон
+                    <input value={subPhone} onChange={(e) => setSubPhone(e.target.value)} style={inputStyle} />
+                  </label>
+                  <button type="submit" disabled={isSubmittingSub} style={primaryButtonStyle}>
+                    {isSubmittingSub ? "Добавляем..." : "Добавить"}
+                  </button>
+                </form>
+              )}
+
+              {can("clients.edit") && (
+                <div style={{ ...formRowStyle, alignItems: "center" }}>
+                  <span style={{ fontSize: 14 }}>Привязать уже заведённого клиента:</span>
+                  <select value={subAttachId} onChange={(e) => setSubAttachId(e.target.value)} className="input" style={{ width: "auto", minWidth: 240 }}>
+                    <option value="">выберите клиента</option>
+                    {allClients
+                      .filter((c) => c.id !== client.id && c.dealerId !== client.id && c._count.dealerClients === 0 && c.status !== "ARCHIVED")
+                      .sort((a, b) => a.name.localeCompare(b.name, "ru"))
+                      .map((c) => (
+                        <option key={c.id} value={c.id}>
+                          {c.name}
+                          {c.dealer ? ` (сейчас у «${c.dealer.name}»)` : ""}
+                        </option>
+                      ))}
+                  </select>
+                  <button
+                    type="button"
+                    style={secondaryButtonStyle}
+                    disabled={!subAttachId}
+                    onClick={() => {
+                      setDealer(subAttachId, client.id);
+                      setSubAttachId("");
+                    }}
+                  >
+                    Привязать
+                  </button>
+                </div>
+              )}
+
+              <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 14 }}>
+                <thead>
+                  <tr style={{ textAlign: "left", borderBottom: "1px solid var(--border-strong)" }}>
+                    <th style={cellStyle}>Клиент</th>
+                    <th style={cellStyle}>Тип</th>
+                    <th style={cellStyle}>Телефон</th>
+                    <th style={cellStyle}>Регион</th>
+                    <th style={cellStyle}>Статус</th>
+                    {can("clients.edit") && <th style={cellStyle} />}
+                  </tr>
+                </thead>
+                <tbody>
+                  {(client.dealerClients ?? []).map((c) => (
+                    <tr key={c.id} style={{ borderBottom: "1px solid var(--border)" }}>
+                      <td style={cellStyle}>
+                        <Link href={`/clients/${c.id}`} style={{ textDecoration: "underline" }}>
+                          {c.name}
+                        </Link>
+                      </td>
+                      <td style={cellStyle}>{c.clientType ? CLIENT_TYPE_LABELS[c.clientType] : "—"}</td>
+                      <td style={cellStyle}>{c.phone ?? "—"}</td>
+                      <td style={cellStyle}>{c.region.name}</td>
+                      <td style={cellStyle}>{STATUS_LABELS[c.status]}</td>
+                      {can("clients.edit") && (
+                        <td style={cellStyle}>
+                          <button type="button" style={compactButtonStyle} onClick={() => setDealer(c.id, null)}>
+                            Отвязать
+                          </button>
+                        </td>
+                      )}
+                    </tr>
+                  ))}
+                  {(client.dealerClients ?? []).length === 0 && (
+                    <tr>
+                      <td style={cellStyle} colSpan={6}>
+                        У дилера пока нет клиентов в базе
+                      </td>
+                    </tr>
+                  )}
+                </tbody>
+              </table>
+            </section>
+          )}
 
           {can("orders.view") && <ClientPurchaseHistory clientId={client.id} />}
 

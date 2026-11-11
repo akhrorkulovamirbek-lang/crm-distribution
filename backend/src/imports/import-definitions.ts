@@ -13,6 +13,7 @@ export const IMPORT_TYPES = [
   'initial_debt',
   'credit_limits',
   'bonuses',
+  'production_use',
 ] as const;
 
 export type ImportType = (typeof IMPORT_TYPES)[number];
@@ -64,6 +65,7 @@ export const IMPORT_DEFINITIONS: Record<ImportType, ImportDefinition> = {
       { key: 'phone', header: 'Телефон', hint: '', example: '+998901234567' },
       { key: 'telegram', header: 'Telegram', hint: '', example: '@romashka' },
       { key: 'comment', header: 'Комментарий', hint: '', example: '' },
+      { key: 'dealer', header: 'Дилер', hint: 'Если это клиент дилера — название дилера из CRM. Пусто — наш прямой клиент', example: '' },
     ],
   },
   legal_entities: {
@@ -123,6 +125,21 @@ export const IMPORT_DEFINITIONS: Record<ImportType, ImportDefinition> = {
       { key: 'warehouse', header: 'Склад', required: true, hint: 'Название склада из CRM', example: 'Главный склад' },
       { key: 'sku', header: 'Артикул', required: true, hint: 'Артикул товара из CRM', example: 'CEM-400' },
       { key: 'quantity', header: 'Количество', required: true, hint: 'Больше нуля', example: '120' },
+      { key: 'comment', header: 'Комментарий', hint: '', example: '' },
+    ],
+  },
+  production_use: {
+    type: 'production_use',
+    label: 'Расход сырья за смену',
+    permission: 'warehouse.import',
+    // each upload takes the material off the stock again — the same report twice would do it twice
+    refuseSameFileTwice: true,
+    columns: [
+      { key: 'date', header: 'Дата', hint: 'ДД.ММ.ГГГГ. Пусто — сегодня', example: '10.11.2026' },
+      { key: 'shift', header: 'Смена', hint: 'Номер или название смены', example: '1' },
+      { key: 'warehouse', header: 'Склад', hint: 'Название склада. Можно не заполнять, если склад один', example: 'Склад 1' },
+      { key: 'material', header: 'Сырьё', required: true, hint: 'Название или артикул сырья из CRM', example: 'Клинкер' },
+      { key: 'quantity', header: 'Количество', required: true, hint: 'Сколько потратили, в единицах сырья (тонна, мешок…)', example: '42.5' },
       { key: 'comment', header: 'Комментарий', hint: '', example: '' },
     ],
   },

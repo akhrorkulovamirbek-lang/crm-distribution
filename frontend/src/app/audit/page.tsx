@@ -46,6 +46,7 @@ const ACTION_LABELS: Record<string, string> = {
   RECEIPT: "Приход",
   ADJUSTMENT: "Корректировка",
   WRITE_OFF: "Списание",
+  PRODUCTION_USE: "Расход на производство",
 };
 
 const SHOWN = 200;

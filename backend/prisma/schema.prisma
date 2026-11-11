@@ -62,6 +62,8 @@ enum StockMovementType {
   SHIPMENT
   ADJUSTMENT
   WRITE_OFF
+  /// Raw material used up by production — from the end-of-shift report.
+  PRODUCTION_USE
 }
 
 /// §23. PARTIALLY_SHIPPED/CLOSED are now reachable (Sprint 8) via shipments.service.ts.
@@ -351,10 +353,15 @@ model Client {
   phone              String?
   telegram           String?
   comment            String?
+  /// Set on a dealer's own customer: everything (orders, payments, debt) goes through the dealer,
+  /// this client is in the base only to see whom the dealer sells to. One level deep.
+  dealerId           String?      @map("dealer_id")
   createdAt          DateTime     @default(now()) @map("created_at")
   updatedAt          DateTime     @updatedAt @map("updated_at")
 
   organization   Organization  @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  dealer         Client?       @relation("DealerClients", fields: [dealerId], references: [id], onDelete: SetNull)
+  dealerClients  Client[]      @relation("DealerClients")
   region         Region        @relation(fields: [regionId], references: [id], onDelete: Restrict)
   assignedManager User         @relation("ClientManager", fields: [assignedManagerId], references: [id], onDelete: Restrict)
   legalEntities  LegalEntity[]
@@ -365,6 +372,7 @@ model Client {
   @@index([organizationId, status])
   @@index([organizationId, regionId])
   @@index([organizationId, assignedManagerId])
+  @@index([dealerId])
   @@map("clients")
 }
 
@@ -598,6 +606,9 @@ model OrderItem {
   quantity  Decimal @db.Decimal(14, 3)
   unit      String
   price     Decimal @db.Decimal(14, 2)
+  /// The general price-list price at order time; differs from `price` when the manager set the
+  /// dealer's own price in the order. Null on orders made before that was possible.
+  listPrice Decimal? @map("list_price") @db.Decimal(14, 2)
   amount    Decimal @db.Decimal(16, 2)
 
   order         Order          @relation(fields: [orderId], references: [id], onDelete: Cascade)
@@ -917,6 +928,8 @@ model StoredFile {
 enum MoneyMethod {
   CASH
   TRANSFER
+  /// Paid with our own product (цемент) instead of money — not a cash movement.
+  GOODS
 }
 
 /// A raw-material supplier (клинкер, гипс, добавки, мешки, топливо…).

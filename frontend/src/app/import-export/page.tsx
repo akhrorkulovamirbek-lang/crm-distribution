@@ -114,7 +114,9 @@ export default function ImportExportPage() {
       .listImportTypes(accessToken)
       .then((types) => {
         setImportTypes(types);
-        setImportType((current) => current || (types[0]?.type ?? ""));
+        // a link like /import-export?type=production_use opens with that type chosen
+        const wanted = new URLSearchParams(window.location.search).get("type");
+        setImportType((current) => current || (types.find((t) => t.type === wanted)?.type ?? types[0]?.type ?? ""));
       })
       .catch(() => undefined);
     api

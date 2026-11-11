@@ -62,8 +62,13 @@ export interface ClientRecord {
   updatedAt: string;
   region: { id: string; name: string };
   assignedManager: { id: string; fullName: string; login: string };
-  _count: { legalEntities: number };
+  dealerId: string | null;
+  /** The dealer this client buys through — everything (orders, money) goes via the dealer. */
+  dealer: { id: string; name: string } | null;
+  _count: { legalEntities: number; dealerClients: number };
   legalEntities?: LegalEntityRecord[];
+  /** Only on the single-client read: the dealer's own customers. */
+  dealerClients?: { id: string; name: string; phone: string | null; status: ClientStatus; clientType: ClientType | null; region: { id: string; name: string } }[];
 }
 
 /** What kind of buyer — reports group sales by it. */
@@ -106,6 +111,8 @@ export interface CreateClientInput {
   phone?: string;
   telegram?: string;
   comment?: string;
+  /** null unlinks the client from its dealer */
+  dealerId?: string | null;
 }
 
 export type OutletStatus = "ACTIVE" | "ARCHIVED";
@@ -231,7 +238,7 @@ export interface StockRecord {
   product: { id: string; sku: string; name: string; unit: string; minStock?: string | null; kind?: ProductKind };
 }
 
-export type StockMovementType = "INITIAL" | "RECEIPT" | "SHIPMENT" | "ADJUSTMENT" | "WRITE_OFF";
+export type StockMovementType = "INITIAL" | "RECEIPT" | "SHIPMENT" | "ADJUSTMENT" | "WRITE_OFF" | "PRODUCTION_USE";
 
 export interface StockMovementRecord {
   id: string;
@@ -249,7 +256,7 @@ export interface StockMovementRecord {
 export interface StockAdjustmentInput {
   warehouseId: string;
   productId: string;
-  type: "INITIAL" | "RECEIPT" | "ADJUSTMENT" | "WRITE_OFF";
+  type: "INITIAL" | "RECEIPT" | "ADJUSTMENT" | "WRITE_OFF" | "PRODUCTION_USE";
   quantity: number;
   comment?: string;
 }
@@ -271,6 +278,8 @@ export interface OrderItemRecord {
   quantity: string;
   unit: string;
   price: string;
+  /** The price-list price at order time; differs from `price` when the manager set the client's own. */
+  listPrice: string | null;
   amount: string;
   product: { id: string; sku: string; name: string };
 }
@@ -319,7 +328,7 @@ export interface CreateOrderInput {
   packaging?: OrderPackaging;
   desiredShipmentDate?: string;
   useBonus?: boolean;
-  items: { productId: string; quantity: number }[];
+  items: { productId: string; quantity: number; price?: number }[];
 }
 
 export type CreditLimitStatus = "ACTIVE" | "ARCHIVED";
@@ -693,6 +702,8 @@ export interface ClientOverviewRow {
   status: ClientStatus;
   phone: string | null;
   clientType: ClientType | null;
+  dealer: { id: string; name: string } | null;
+  dealerClientCount: number;
   inns: string[];
   /** All-time value and tonnes shipped to the client; null without orders.view. */
   bought: number | null;
@@ -828,6 +839,17 @@ export type MoneyMethod = "CASH" | "TRANSFER";
 
 export const MONEY_METHOD_LABELS: Record<MoneyMethod, string> = { CASH: "Наличные", TRANSFER: "Перечисление" };
 
+/** One supplier's deliveries of one raw material. */
+export interface MaterialSupplierRow {
+  supplierId: string;
+  supplierName: string;
+  deliveries: number;
+  quantity: number;
+  amount: number;
+  averagePrice: number | null;
+  lastDeliveryAt: string | null;
+}
+
 export interface SupplierRecord {
   id: string;
   name: string;
@@ -845,7 +867,8 @@ export interface SupplierTransactionRecord {
   type: "PURCHASE" | "PAYMENT" | "ADJUSTMENT";
   amount: string;
   date: string;
-  method: MoneyMethod | null;
+  /** GOODS — paid with our own product (цемент), not money. */
+  method: MoneyMethod | "GOODS" | null;
   material: string | null;
   quantity: string | null;
   unit: string | null;
@@ -1330,7 +1353,7 @@ export const api = {
 
   search: (accessToken: string, q: string) => request<SearchResults>(`/search${toQuery({ q })}`, {}, accessToken),
 
-  previewCredit: (accessToken: string, input: { legalEntityId: string; items: { productId: string; quantity: number }[] }) =>
+  previewCredit: (accessToken: string, input: { legalEntityId: string; items: { productId: string; quantity: number; price?: number }[] }) =>
     request<CreditPreview>("/orders/credit-preview", { method: "POST", body: JSON.stringify(input) }, accessToken),
 
   getClientsOverview: (accessToken: string, params: ClientOverviewParams) =>
@@ -1363,6 +1386,15 @@ export const api = {
 
   adjustSupplier: (accessToken: string, id: string, input: { amount: number; date?: string; comment: string }) =>
     request<SupplierTransactionRecord>(`/suppliers/${id}/adjustments`, { method: "POST", body: JSON.stringify(input) }, accessToken),
+
+  listSuppliersByProduct: (accessToken: string, productId: string) =>
+    request<MaterialSupplierRow[]>(`/suppliers/by-product/${productId}`, {}, accessToken),
+
+  paySupplierWithGoods: (
+    accessToken: string,
+    id: string,
+    input: { productId: string; warehouseId: string; quantity: number; price: number; date?: string; comment?: string },
+  ) => request<SupplierTransactionRecord>(`/suppliers/${id}/goods-payments`, { method: "POST", body: JSON.stringify(input) }, accessToken),
 
   listSupplierTransactions: (accessToken: string, id: string) =>
     request<SupplierTransactionRecord[]>(`/suppliers/${id}/transactions`, {}, accessToken),

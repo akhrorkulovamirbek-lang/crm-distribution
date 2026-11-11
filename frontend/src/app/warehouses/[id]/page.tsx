@@ -12,6 +12,8 @@ const MOVEMENT_TYPE_LABELS: Record<string, string> = {
   RECEIPT: "Поступление",
   ADJUSTMENT: "Корректировка",
   WRITE_OFF: "Списание",
+  PRODUCTION_USE: "Расход на производство",
+  SHIPMENT: "Отгрузка",
 };
 
 export default function WarehouseDetailPage() {

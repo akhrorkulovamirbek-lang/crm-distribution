@@ -32,4 +32,9 @@ export class CreateClientDto {
   @IsOptional()
   @IsString()
   comment?: string;
+
+  /** The dealer this client buys through; null on update unlinks it. */
+  @IsOptional()
+  @IsString()
+  dealerId?: string | null;
 }

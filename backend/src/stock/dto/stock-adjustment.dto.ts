@@ -1,6 +1,6 @@
 import { IsIn, IsNotEmpty, IsNumber, IsOptional, IsString } from 'class-validator';
 
-const MOVEMENT_TYPES = ['INITIAL', 'RECEIPT', 'ADJUSTMENT', 'WRITE_OFF'] as const;
+const MOVEMENT_TYPES = ['INITIAL', 'RECEIPT', 'ADJUSTMENT', 'WRITE_OFF', 'PRODUCTION_USE'] as const;
 
 export class StockAdjustmentDto {
   @IsString()

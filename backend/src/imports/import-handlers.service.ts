@@ -127,6 +127,8 @@ export class ImportHandlersService {
         return this.creditLimitsValidator(user);
       case 'bonuses':
         return this.bonusesValidator(user);
+      case 'production_use':
+        return this.productionUseValidator(user);
     }
   }
 
@@ -144,6 +146,7 @@ export class ImportHandlersService {
           phone: text('phone'),
           telegram: text('telegram'),
           comment: text('comment'),
+          dealerId: text('dealerId'),
         });
         return;
       case 'legal_entities':
@@ -219,6 +222,15 @@ export class ImportHandlersService {
           comment: text('comment'),
         });
         return;
+      case 'production_use':
+        await this.stock.adjust(user, {
+          warehouseId: p.warehouseId as string,
+          productId: p.productId as string,
+          type: 'PRODUCTION_USE',
+          quantity: -(p.quantity as number),
+          comment: p.comment as string,
+        });
+        return;
       case 'bonuses':
         await this.bonuses.create(user, {
           clientId: p.clientId as string,
@@ -240,10 +252,11 @@ export class ImportHandlersService {
     const [regions, users, existing] = await Promise.all([
       this.prisma.region.findMany({ where: { organizationId }, select: { id: true, name: true } }),
       this.prisma.user.findMany({ where: { organizationId, status: 'ACTIVE' }, select: { id: true, login: true } }),
-      this.prisma.client.findMany({ where: { organizationId }, select: { name: true } }),
+      this.prisma.client.findMany({ where: { organizationId }, select: { id: true, name: true, clientType: true, dealerId: true } }),
     ]);
     const regionByName = new Lookup(regions, (r) => r.name);
     const userByLogin = new Lookup(users, (u) => u.login);
+    const dealerByName = new Lookup(existing.filter((c) => c.clientType === 'DEALER' && !c.dealerId), (c) => c.name);
     const inCrm = new Set(existing.map((c) => norm(c.name)));
     const inFile = new Set<string>();
     // §10 for a new client (ClientsService.create enforces the same rule; checking here too puts
@@ -267,8 +280,16 @@ export class ImportHandlersService {
       if (scope === 'OWN' && managerId !== user.id) return fail('Ваши права позволяют заводить клиентов только на себя');
       if (scope === 'REGION' && region.id !== user.regionId) return fail('Ваши права позволяют заводить клиентов только в своём регионе');
 
+      let dealerId: string | null = null;
+      if (cells.dealer) {
+        const dealer = resolveByName(dealerByName, cells.dealer, 'Дилер');
+        if ('reason' in dealer) return fail(dealer.reason);
+        dealerId = dealer.item.id;
+      }
+
       inFile.add(key);
       return ok({
+        dealerId,
         name: cells.name,
         regionId: region.id,
         assignedManagerId: managerId,
@@ -474,6 +495,65 @@ export class ImportHandlersService {
         quantity: quantity.value,
         comment: orNull(cells.comment),
       });
+    };
+  }
+
+  /** End-of-shift report: what raw material production used. Each row comes off the stock; the
+   * running total per warehouse and material is checked across the whole file, so ten rows of
+   * клинкер cannot together take more than there is. */
+  private async productionUseValidator(user: AuthenticatedUser): Promise<RowValidator> {
+    const organizationId = user.organizationId;
+    const [warehouses, products, stocks] = await Promise.all([
+      this.prisma.warehouse.findMany({ where: { organizationId, status: 'ACTIVE' }, select: { id: true, name: true } }),
+      this.prisma.product.findMany({ where: { organizationId, kind: 'RAW' }, select: { id: true, sku: true, name: true, unit: true } }),
+      this.prisma.stock.findMany({ where: { warehouse: { organizationId } }, select: { warehouseId: true, productId: true, quantityOnHand: true } }),
+    ]);
+    const warehouseByName = new Lookup(warehouses, (w) => w.name);
+    const rawBySku = new Lookup(products, (p) => p.sku);
+    const rawByName = new Lookup(products, (p) => p.name);
+    const left = new Map(stocks.map((s) => [`${s.warehouseId}|${s.productId}`, s.quantityOnHand.toNumber()]));
+    const today = new Date();
+
+    return (cells) => {
+      let warehouse: { id: string; name: string };
+      if (cells.warehouse) {
+        const found = resolveByName(warehouseByName, cells.warehouse, 'Склад');
+        if ('reason' in found) return fail(found.reason);
+        warehouse = found.item;
+      } else if (warehouses.length === 1) {
+        warehouse = warehouses[0];
+      } else {
+        return fail('Складов несколько — заполните колонку «Склад»');
+      }
+
+      const product = rawBySku.get(cells.material)[0] ?? (rawByName.get(cells.material).length === 1 ? rawByName.get(cells.material)[0] : undefined);
+      if (!product) {
+        return fail(
+          rawByName.get(cells.material).length > 1
+            ? `Сырьё «${cells.material}» заведено несколько раз — укажите артикул`
+            : `Сырьё «${cells.material}» не найдено в CRM (нужно название или артикул сырья)`,
+        );
+      }
+
+      const quantity = positiveNumber(cells.quantity, 'Количество');
+      if ('reason' in quantity) return fail(quantity.reason);
+
+      const date = optionalDate(cells.date, 'Дата');
+      if ('reason' in date) return fail(date.reason);
+      if (date.value && date.value > today) return fail('Дата смены не может быть в будущем');
+
+      const key = `${warehouse.id}|${product.id}`;
+      const remaining = left.get(key) ?? 0;
+      if (quantity.value > remaining + 1e-9) {
+        return fail(
+          `«${product.name}» на складе «${warehouse.name}»: осталось ${Math.round(remaining * 1000) / 1000} ${product.unit}, а списать нужно ${quantity.value}`,
+        );
+      }
+      left.set(key, remaining - quantity.value);
+
+      const day = (date.value ?? today).toLocaleDateString('ru-RU', { timeZone: 'Asia/Tashkent' });
+      const comment = [`Расход на производство ${day}`, cells.shift && `смена ${cells.shift}`, cells.comment].filter(Boolean).join(', ');
+      return ok({ warehouseId: warehouse.id, productId: product.id, quantity: quantity.value, comment });
     };
   }
 

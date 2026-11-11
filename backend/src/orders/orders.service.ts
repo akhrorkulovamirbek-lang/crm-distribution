@@ -137,7 +137,7 @@ export class OrdersService {
       if (!outlet) throw new BadRequestException('Точка не принадлежит клиенту');
     }
 
-    const itemsData: { productId: string; quantity: Prisma.Decimal; unit: string; price: Prisma.Decimal; amount: Prisma.Decimal }[] = [];
+    const itemsData: { productId: string; quantity: Prisma.Decimal; unit: string; price: Prisma.Decimal; listPrice: Prisma.Decimal; amount: Prisma.Decimal }[] = [];
     for (const item of dto.items) {
       const product = await this.prisma.product.findFirst({
         where: { id: item.productId, organizationId: user.organizationId, status: 'ACTIVE' },
@@ -153,8 +153,9 @@ export class OrdersService {
         throw new BadRequestException(`Недостаточно остатка "${product.name}" (доступно: ${available.toString()})`);
       }
 
-      const price = product.prices[0].price;
-      itemsData.push({ productId: product.id, quantity, unit: product.unit, price, amount: price.mul(quantity) });
+      const listPrice = product.prices[0].price;
+      const price = item.price !== undefined ? new Prisma.Decimal(item.price) : listPrice;
+      itemsData.push({ productId: product.id, quantity, unit: product.unit, price, listPrice, amount: price.mul(quantity) });
     }
 
     const order = await this.createWithRetry(user, dto, legalEntity.id, itemsData);
@@ -188,7 +189,7 @@ export class OrdersService {
     user: AuthenticatedUser,
     dto: CreateOrderDto,
     legalEntityId: string,
-    itemsData: { productId: string; quantity: Prisma.Decimal; unit: string; price: Prisma.Decimal; amount: Prisma.Decimal }[],
+    itemsData: { productId: string; quantity: Prisma.Decimal; unit: string; price: Prisma.Decimal; listPrice: Prisma.Decimal; amount: Prisma.Decimal }[],
     attempt = 0,
   ): Promise<OrderWithRelations> {
     const client = await this.prisma.client.findUniqueOrThrow({ where: { id: dto.clientId } });
@@ -759,7 +760,8 @@ export class OrdersService {
         include: { prices: { orderBy: { effectiveFrom: 'desc' }, take: 1 } },
       });
       if (!product) throw new BadRequestException(`Товар ${item.productId} не найден или не активен`);
-      if (product.prices[0]) orderTotal = orderTotal.add(product.prices[0].price.mul(item.quantity));
+      const price = item.price !== undefined ? new Prisma.Decimal(item.price) : product.prices[0]?.price;
+      if (price) orderTotal = orderTotal.add(price.mul(item.quantity));
     }
 
     const limit = await this.creditLimits.getCurrentAmount(legalEntity.id);

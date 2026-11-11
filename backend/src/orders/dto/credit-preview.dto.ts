@@ -1,5 +1,5 @@
 import { Type } from 'class-transformer';
-import { IsArray, IsNumber, IsPositive, IsString, ValidateNested } from 'class-validator';
+import { IsArray, IsNumber, IsOptional, IsPositive, IsString, ValidateNested } from 'class-validator';
 
 class CreditPreviewItemDto {
   @IsString()
@@ -8,6 +8,11 @@ class CreditPreviewItemDto {
   @IsNumber()
   @IsPositive()
   quantity: number;
+
+  @IsOptional()
+  @IsNumber()
+  @IsPositive()
+  price?: number;
 }
 
 /** What the "Хватит ли лимита?" panel of the order form sends while the order is being typed. */

@@ -1,4 +1,4 @@
-import { Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service.js';
 import { AuditService } from '../audit/audit.service.js';
 import { assertCreatableInScope, buildActionScopeWhere, buildScopeWhere } from '../permissions/permission-scope.helper.js';
@@ -11,7 +11,8 @@ const SCOPE_FIELDS = { ownerField: 'assignedManagerId', regionField: 'regionId' 
 const WITH_RELATIONS = {
   region: { select: { id: true, name: true } },
   assignedManager: { select: { id: true, fullName: true, login: true } },
-  _count: { select: { legalEntities: true } },
+  dealer: { select: { id: true, name: true } },
+  _count: { select: { legalEntities: true, dealerClients: true } },
 } as const;
 
 export interface ClientFilters {
@@ -50,7 +51,14 @@ export class ClientsService {
     const scopeWhere = buildActionScopeWhere(user, 'clients.view', actionPermission, SCOPE_FIELDS);
     const client = await this.prisma.client.findFirst({
       where: { id, organizationId: user.organizationId, ...scopeWhere },
-      include: { ...WITH_RELATIONS, legalEntities: true },
+      include: {
+        ...WITH_RELATIONS,
+        legalEntities: true,
+        dealerClients: {
+          select: { id: true, name: true, phone: true, status: true, clientType: true, region: { select: { id: true, name: true } } },
+          orderBy: { name: 'asc' },
+        },
+      },
     });
     if (!client) throw new NotFoundException('Клиент не найден');
     return client;
@@ -64,8 +72,11 @@ export class ClientsService {
       'заводить клиентов',
     );
 
+    if (dto.dealerId) await this.assertDealer(user, dto.dealerId);
+
     const client = await this.prisma.client.create({
       data: {
+        dealerId: dto.dealerId || null,
         organizationId: user.organizationId,
         name: dto.name,
         regionId: dto.regionId,
@@ -93,9 +104,21 @@ export class ClientsService {
 
   async update(user: AuthenticatedUser, id: string, dto: UpdateClientDto, actionPermission = 'clients.edit') {
     const before = await this.findOne(user, id, actionPermission);
+    if (dto.dealerId !== undefined) {
+      if (dto.dealerId) {
+        if (dto.dealerId === id) throw new BadRequestException('Клиент не может быть дилером сам себе');
+        if (before.dealerClients.length > 0) {
+          throw new BadRequestException('У этого клиента есть свои клиенты — он сам дилер и не может работать через другого дилера');
+        }
+        await this.assertDealer(user, dto.dealerId);
+      }
+    }
+    if (dto.clientType !== undefined && dto.clientType !== 'DEALER' && before.dealerClients.length > 0) {
+      throw new BadRequestException('У этого дилера есть клиенты — сначала отвяжите их');
+    }
     const client = await this.prisma.client.update({
       where: { id },
-      data: dto,
+      data: { ...dto, ...(dto.dealerId !== undefined ? { dealerId: dto.dealerId || null } : {}) },
       include: WITH_RELATIONS,
     });
 
@@ -110,6 +133,18 @@ export class ClientsService {
     });
 
     return client;
+  }
+
+  /** Only a client of type «Дилер» that is not itself someone's customer can have customers —
+   * the hierarchy is one level deep. */
+  private async assertDealer(user: AuthenticatedUser, dealerId: string) {
+    const dealer = await this.prisma.client.findFirst({
+      where: { id: dealerId, organizationId: user.organizationId },
+      select: { name: true, clientType: true, dealerId: true },
+    });
+    if (!dealer) throw new BadRequestException('Дилер не найден');
+    if (dealer.clientType !== 'DEALER') throw new BadRequestException(`«${dealer.name}» не дилер — поставьте ему тип «Дилер»`);
+    if (dealer.dealerId) throw new BadRequestException(`«${dealer.name}» сам работает через дилера`);
   }
 
   async archive(user: AuthenticatedUser, id: string) {

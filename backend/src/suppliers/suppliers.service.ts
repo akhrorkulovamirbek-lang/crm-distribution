@@ -14,6 +14,7 @@ import {
   CreateSupplierDto,
   PurchaseDto,
   SupplierAdjustmentDto,
+  SupplierGoodsPaymentDto,
   SupplierPaymentDto,
   UpdateSupplierDto,
 } from './dto/supplier.dto.js';
@@ -150,6 +151,38 @@ export class SuppliersService {
     });
   }
 
+  /** One raw material, every supplier that brought it: how much, for how much, the average price
+   * and the last delivery — the answer to «у кого сколько клинкера взяли». */
+  async byProduct(user: AuthenticatedUser, productId: string) {
+    const rows = await this.prisma.supplierTransaction.groupBy({
+      by: ['supplierId'],
+      where: { organizationId: user.organizationId, productId, type: 'PURCHASE' },
+      _sum: { quantity: true, amount: true },
+      _count: true,
+      _max: { date: true },
+    });
+    const suppliers = await this.prisma.supplier.findMany({
+      where: { id: { in: rows.map((r) => r.supplierId) } },
+      select: { id: true, name: true },
+    });
+    const nameOf = new Map(suppliers.map((s) => [s.id, s.name]));
+    return rows
+      .map((r) => {
+        const quantity = r._sum.quantity ?? new Prisma.Decimal(0);
+        const amount = r._sum.amount ?? new Prisma.Decimal(0);
+        return {
+          supplierId: r.supplierId,
+          supplierName: nameOf.get(r.supplierId) ?? '—',
+          deliveries: r._count,
+          quantity: quantity.toNumber(),
+          amount: amount.toNumber(),
+          averagePrice: quantity.isZero() ? null : amount.div(quantity).toDecimalPlaces(2).toNumber(),
+          lastDeliveryAt: r._max.date,
+        };
+      })
+      .sort((a, b) => b.quantity - a.quantity);
+  }
+
   async purchase(user: AuthenticatedUser, id: string, dto: PurchaseDto) {
     const supplier = await this.findOne(user, id);
     if (dto.productId || dto.warehouseId)
@@ -176,6 +209,87 @@ export class SuppliersService {
       date: operationDate(dto.date),
       comment: clean(dto.comment),
     });
+  }
+
+  /** Взаиморасчёт цементом: our finished product goes to the supplier instead of money. The
+   * stock write-off and the payment row are one transaction — both or neither. */
+  async payWithGoods(user: AuthenticatedUser, id: string, dto: SupplierGoodsPaymentDto) {
+    const supplier = await this.findOne(user, id);
+    const product = await this.prisma.product.findFirst({
+      where: { id: dto.productId, organizationId: user.organizationId },
+    });
+    if (!product) throw new NotFoundException('Товар не найден');
+    if (product.kind !== 'FINISHED')
+      throw new BadRequestException(`«${product.name}» — сырьё, рассчитаться можно только готовым товаром`);
+    const warehouse = await this.prisma.warehouse.findFirst({
+      where: { id: dto.warehouseId, organizationId: user.organizationId },
+    });
+    if (!warehouse) throw new NotFoundException('Склад не найден');
+    const date = operationDate(dto.date);
+    const quantity = new Prisma.Decimal(dto.quantity);
+    const amount = quantity.mul(dto.price).toDecimalPlaces(2);
+
+    const { row, movement } = await this.prisma.$transaction(async (tx) => {
+      const stock = await tx.stock.findUnique({
+        where: { warehouseId_productId: { warehouseId: warehouse.id, productId: product.id } },
+      });
+      // what is reserved for confirmed orders is promised to clients — only the rest can go
+      const available = stock ? stock.quantityOnHand.sub(stock.quantityReserved) : new Prisma.Decimal(0);
+      if (available.lessThan(quantity)) {
+        throw new BadRequestException(
+          `На складе «${warehouse.name}» свободно только ${available.toString()} ${product.unit} «${product.name}»`,
+        );
+      }
+      const row = await tx.supplierTransaction.create({
+        data: {
+          organizationId: user.organizationId,
+          supplierId: supplier.id,
+          type: 'PAYMENT',
+          method: 'GOODS',
+          amount: amount.neg(),
+          date,
+          productId: product.id,
+          warehouseId: warehouse.id,
+          material: product.name,
+          quantity,
+          unit: product.unit,
+          comment: clean(dto.comment) ?? `Оплата товаром: ${quantity.toString()} ${product.unit} × ${dto.price}`,
+          createdByUserId: user.id,
+        },
+      });
+      await tx.stock.update({
+        where: { id: stock!.id },
+        data: { quantityOnHand: { decrement: quantity } },
+      });
+      const movement = await tx.stockMovement.create({
+        data: {
+          warehouseId: warehouse.id,
+          productId: product.id,
+          type: 'WRITE_OFF',
+          quantity: quantity.neg(),
+          comment: `Оплата поставщику «${supplier.name}»${dto.comment ? ` — ${dto.comment}` : ''}`,
+          createdByUserId: user.id,
+        },
+      });
+      return { row, movement };
+    });
+    await this.audit.record({
+      organizationId: user.organizationId,
+      userId: user.id,
+      action: 'CREATE',
+      resource: 'SupplierTransaction',
+      resourceId: row.id,
+      after: row,
+    });
+    await this.audit.record({
+      organizationId: user.organizationId,
+      userId: user.id,
+      action: 'WRITE_OFF',
+      resource: 'StockMovement',
+      resourceId: movement.id,
+      after: movement,
+    });
+    return row;
   }
 
   /** Fixing a mistake: never an edit of an old row, always a new signed ADJUSTMENT

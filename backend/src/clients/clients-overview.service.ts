@@ -72,7 +72,8 @@ export class ClientsOverviewService {
         region: { select: { id: true, name: true } },
         assignedManager: { select: { id: true, fullName: true } },
         legalEntities: { select: { id: true, inn: true } },
-        _count: { select: { outlets: true } },
+        dealer: { select: { id: true, name: true } },
+        _count: { select: { outlets: true, dealerClients: true } },
       },
       orderBy: { name: 'asc' },
     });
@@ -205,6 +206,8 @@ export class ClientsOverviewService {
         status: client.status,
         phone: client.phone,
         clientType: client.clientType,
+        dealer: client.dealer,
+        dealerClientCount: client._count.dealerClients,
         inns: client.legalEntities.map((le) => le.inn),
         bought: boughtByClient.get(client.id) ? Math.round(boughtByClient.get(client.id)!.amount * 100) / 100 : 'orders.view' in user.permissionScopes ? 0 : null,
         boughtTonnes: boughtByClient.get(client.id) ? Math.round(boughtByClient.get(client.id)!.tonnes * 1000) / 1000 : 'orders.view' in user.permissionScopes ? 0 : null,

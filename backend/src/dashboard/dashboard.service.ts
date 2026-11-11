@@ -245,7 +245,8 @@ export class DashboardService {
     let suppliers = null;
     if (can('suppliers.view')) {
       const supplierPayments = await this.prisma.supplierTransaction.findMany({
-        where: { organizationId: user.organizationId, type: 'PAYMENT', date: { gte: period.from, lte: period.to } },
+        // paid with our cement (GOODS) is not money going out
+        where: { organizationId: user.organizationId, type: 'PAYMENT', method: { not: 'GOODS' }, date: { gte: period.from, lte: period.to } },
         select: { amount: true, method: true },
       });
       const expenses = await this.prisma.expense.findMany({

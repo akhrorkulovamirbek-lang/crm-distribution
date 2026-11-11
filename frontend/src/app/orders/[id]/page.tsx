@@ -328,7 +328,12 @@ function OrderDetailContent() {
                       </td>
                       <td className="num">{formatQuantity(shipped)}</td>
                       <td className="num">{formatQuantity(Math.max(Number(item.quantity) - shipped, 0))}</td>
-                      <td className="num">{formatMoney(Number(item.price))}</td>
+                      <td className="num">
+                        {formatMoney(Number(item.price))}
+                        {item.listPrice !== null && Number(item.listPrice) !== Number(item.price) && (
+                          <div className="small">по прайсу {formatMoney(Number(item.listPrice))}</div>
+                        )}
+                      </td>
                       <td className="num">{formatMoney(Number(item.amount))}</td>
                     </tr>
                   );

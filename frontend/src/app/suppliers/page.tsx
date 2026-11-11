@@ -33,6 +33,8 @@ export default function SuppliersPage() {
   const [openId, setOpenId] = useState<string | null>(null);
   // сырьё and warehouses, so a purchase can go straight into stock
   const [rawProducts, setRawProducts] = useState<ProductRecord[]>([]);
+  // our own product, for paying a supplier with cement
+  const [finishedProducts, setFinishedProducts] = useState<ProductRecord[]>([]);
   const [warehouses, setWarehouses] = useState<WarehouseRecord[]>([]);
 
   useEffect(() => {
@@ -52,6 +54,7 @@ export default function SuppliersPage() {
   useEffect(() => {
     if (!accessToken || !canEdit) return;
     api.listProducts(accessToken, { status: "ACTIVE", kind: "RAW" }).then(setRawProducts).catch(() => undefined);
+    api.listProducts(accessToken, { status: "ACTIVE", kind: "FINISHED" }).then(setFinishedProducts).catch(() => undefined);
     api.listWarehouses(accessToken).then(setWarehouses).catch(() => undefined);
   }, [accessToken, canEdit]);
 
@@ -90,7 +93,7 @@ export default function SuppliersPage() {
       <AppHeader
         title="Поставщики"
         subtitle={`Мы должны: ${formatMoney(weOwe)} · наши предоплаты: ${formatMoney(prepaid)}`}
-        hint="Пришло сырьё — нажмите «Приход сырья»: наш долг поставщику вырастет. Заплатили — «Оплата»: долг уменьшится. Если заплатили больше, чем получили, это предоплата."
+        hint="Пришло сырьё — нажмите «Приход сырья»: наш долг поставщику вырастет. Заплатили — «Оплата»: долг уменьшится. Рассчитались цементом — «Оплата цементом»: цемент спишется со склада, долг уменьшится. Если заплатили больше, чем получили, это предоплата."
       />
 
       {canEdit && (
@@ -133,7 +136,7 @@ export default function SuppliersPage() {
       ) : (
         <div style={{ display: "grid", gap: 14 }}>
           {suppliers.map((s) => (
-            <SupplierCard key={s.id} supplier={s} rawProducts={rawProducts} warehouses={warehouses} canEdit={canEdit} open={openId === s.id} onToggle={() => setOpenId(openId === s.id ? null : s.id)} onChanged={load} />
+            <SupplierCard key={s.id} supplier={s} rawProducts={rawProducts} finishedProducts={finishedProducts} warehouses={warehouses} canEdit={canEdit} open={openId === s.id} onToggle={() => setOpenId(openId === s.id ? null : s.id)} onChanged={load} />
           ))}
         </div>
       )}
@@ -144,6 +147,7 @@ export default function SuppliersPage() {
 function SupplierCard({
   supplier,
   rawProducts,
+  finishedProducts,
   warehouses,
   canEdit,
   open,
@@ -152,6 +156,7 @@ function SupplierCard({
 }: {
   supplier: SupplierRecord;
   rawProducts: ProductRecord[];
+  finishedProducts: ProductRecord[];
   warehouses: WarehouseRecord[];
   canEdit: boolean;
   open: boolean;
@@ -159,7 +164,8 @@ function SupplierCard({
   onChanged: () => void;
 }) {
   const { accessToken } = useAuth();
-  const [mode, setMode] = useState<"none" | "purchase" | "payment" | "adjust" | "edit">("none");
+  const [mode, setMode] = useState<"none" | "purchase" | "payment" | "goods" | "adjust" | "edit">("none");
+  const [goodsPrice, setGoodsPrice] = useState("");
   const [date, setDate] = useState("");
   // correction: +1 — we owe more, −1 — we owe less
   const [direction, setDirection] = useState<1 | -1>(-1);
@@ -195,6 +201,15 @@ function SupplierCard({
         await api.updateSupplier(accessToken, supplier.id, edit);
       } else if (mode === "adjust") {
         await api.adjustSupplier(accessToken, supplier.id, { amount: direction * Number(amount), date: date || undefined, comment });
+      } else if (mode === "goods") {
+        await api.paySupplierWithGoods(accessToken, supplier.id, {
+          productId,
+          warehouseId: warehouseId || (warehouses.length === 1 ? warehouses[0].id : ""),
+          quantity: Number(quantity),
+          price: Number(goodsPrice),
+          date: date || undefined,
+          comment: comment || undefined,
+        });
       } else if (mode === "purchase") {
         await api.recordPurchase(accessToken, supplier.id, {
           date: date || undefined,
@@ -211,6 +226,8 @@ function SupplierCard({
       }
       setAmount("");
       setQuantity("");
+      setGoodsPrice("");
+      setProductId("");
       setComment("");
       setDate("");
       setMode("none");
@@ -239,6 +256,16 @@ function SupplierCard({
               </button>
               <button className="btn sm" onClick={() => setMode(mode === "payment" ? "none" : "payment")}>
                 Оплата
+              </button>
+              <button
+                className="btn sm"
+                onClick={() => {
+                  setProductId("");
+                  setError(null);
+                  setMode(mode === "goods" ? "none" : "goods");
+                }}
+              >
+                Оплата цементом
               </button>
               <button className="btn sm ghost" onClick={() => setMode(mode === "adjust" ? "none" : "adjust")}>
                 Корректировка
@@ -302,6 +329,62 @@ function SupplierCard({
               </label>
             </>
           )}
+          {mode === "goods" && (
+            <>
+              <p className="small" style={{ width: "100%", margin: 0 }}>
+                Отдали поставщику наш цемент вместо денег: он спишется со склада, а наш долг поставщику уменьшится на количество × цену. В кассе это не отразится.
+              </p>
+              <label className="field" style={{ flex: "1 1 200px" }}>
+                <span className="lbl">Товар</span>
+                <select
+                  className="select"
+                  value={productId}
+                  onChange={(e) => {
+                    setProductId(e.target.value);
+                    const p = finishedProducts.find((x) => x.id === e.target.value);
+                    setGoodsPrice(p?.prices[0] ? String(Number(p.prices[0].price)) : "");
+                  }}
+                  required
+                >
+                  <option value="" disabled>
+                    Выберите товар
+                  </option>
+                  {finishedProducts.map((p) => (
+                    <option key={p.id} value={p.id}>
+                      {p.name}, {p.unit}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              {warehouses.length > 1 && (
+                <label className="field" style={{ flex: "0 1 160px" }}>
+                  <span className="lbl">С какого склада</span>
+                  <select className="select" value={warehouseId} onChange={(e) => setWarehouseId(e.target.value)} required>
+                    <option value="" disabled>
+                      Склад
+                    </option>
+                    {warehouses.map((w) => (
+                      <option key={w.id} value={w.id}>
+                        {w.name}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              )}
+              <label className="field" style={{ flex: "0 1 120px" }}>
+                <span className="lbl">Количество</span>
+                <input className="input" type="number" min="0.001" step="0.001" value={quantity} onChange={(e) => setQuantity(e.target.value)} required />
+              </label>
+              <label className="field" style={{ flex: "0 1 140px" }}>
+                <span className="lbl">Цена за единицу</span>
+                <input className="input" type="number" min="0.01" step="0.01" value={goodsPrice} onChange={(e) => setGoodsPrice(e.target.value)} required />
+              </label>
+              <div className="field" style={{ flex: "0 1 150px" }}>
+                <span className="lbl">Сумма</span>
+                <strong style={{ lineHeight: "40px" }}>{Number(quantity) > 0 && Number(goodsPrice) > 0 ? formatMoney(Number(quantity) * Number(goodsPrice)) : "—"}</strong>
+              </div>
+            </>
+          )}
           {mode === "purchase" && (
             <>
               <label className="field" style={{ flex: "1 1 180px" }}>
@@ -349,10 +432,12 @@ function SupplierCard({
               )}
             </>
           )}
-          <label className="field" style={{ flex: "0 1 160px" }}>
-            <span className="lbl">{mode === "payment" ? "Сколько заплатили" : "Сумма"}</span>
-            <input className="input" type="number" min="0.01" step="0.01" value={amount} onChange={(e) => setAmount(e.target.value)} required />
-          </label>
+          {mode !== "goods" && (
+            <label className="field" style={{ flex: "0 1 160px" }}>
+              <span className="lbl">{mode === "payment" ? "Сколько заплатили" : "Сумма"}</span>
+              <input className="input" type="number" min="0.01" step="0.01" value={amount} onChange={(e) => setAmount(e.target.value)} required />
+            </label>
+          )}
           <label className="field" style={{ flex: "0 1 160px" }}>
             <span className="lbl">Дата</span>
             <input className="input" type="date" value={date} max={todayKey()} onChange={(e) => setDate(e.target.value)} title="Пусто — сегодня" />
@@ -374,7 +459,7 @@ function SupplierCard({
             <input className="input" value={comment} onChange={(e) => setComment(e.target.value)} maxLength={500} required={mode === "adjust"} />
           </label>
           <button type="submit" disabled={isSaving} className="btn pri">
-            {mode === "purchase" ? "Записать приход" : mode === "payment" ? "Записать оплату" : "Записать корректировку"}
+            {mode === "purchase" ? "Записать приход" : mode === "payment" ? "Записать оплату" : mode === "goods" ? "Записать оплату цементом" : "Записать корректировку"}
           </button>
           {error && <p className="neg" style={{ width: "100%" }}>{error}</p>}
         </form>
@@ -403,9 +488,9 @@ function SupplierCard({
                   return (
                     <tr key={t.id}>
                       <td>{formatDateTime(t.date)}</td>
-                      <td>{t.type === "PURCHASE" ? "Приход сырья" : t.type === "PAYMENT" ? "Оплата" : "Корректировка"}</td>
+                      <td>{t.type === "PURCHASE" ? "Приход сырья" : t.type === "PAYMENT" ? (t.method === "GOODS" ? "Оплата цементом" : "Оплата") : "Корректировка"}</td>
                       <td>
-                        {t.type === "PURCHASE"
+                        {t.type === "PURCHASE" || t.method === "GOODS"
                           ? [t.material, t.quantity && `${formatQuantity(Number(t.quantity))} ${t.unit ?? ""}`].filter(Boolean).join(", ") || "—"
                           : t.method
                             ? MONEY_METHOD_LABELS[t.method]

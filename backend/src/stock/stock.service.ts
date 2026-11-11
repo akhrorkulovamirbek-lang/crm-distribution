@@ -52,7 +52,7 @@ export class StockService {
     if ((dto.type === 'INITIAL' || dto.type === 'RECEIPT') && dto.quantity <= 0) {
       throw new BadRequestException(`${dto.type} должен быть положительным`);
     }
-    if (dto.type === 'WRITE_OFF' && dto.quantity >= 0) {
+    if ((dto.type === 'WRITE_OFF' || dto.type === 'PRODUCTION_USE') && dto.quantity >= 0) {
       throw new BadRequestException('Списание должно быть отрицательным');
     }
 

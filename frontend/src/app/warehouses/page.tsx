@@ -107,7 +107,7 @@ export default function WarehousesPage() {
         const saved = await api.adjustStock(accessToken, {
           warehouseId: receiptWarehouseId,
           productId: receiptProductId,
-          type: writeOff ? "WRITE_OFF" : "RECEIPT",
+          type: writeOff ? "PRODUCTION_USE" : "RECEIPT",
           quantity: writeOff ? -Number(receiptQuantity) : Number(receiptQuantity),
           comment: writeOff ? `В производство${receiptComment.trim() ? `: ${receiptComment.trim()}` : ""}` : receiptComment.trim() || undefined,
         });
@@ -238,6 +238,11 @@ export default function WarehousesPage() {
               <button type="button" className="btn" onClick={() => openForm("writeoff")}>
                 Списать в производство
               </button>
+            )}
+            {isRaw && can("warehouse.import") && (
+              <Link href="/import-export?type=production_use" className="btn">
+                Отчёт смены из Excel
+              </Link>
             )}
             <button type="button" className="btn pri" onClick={() => openForm("receipt")}>
               <Plus size={18} aria-hidden />
