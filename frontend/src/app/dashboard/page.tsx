@@ -6,7 +6,7 @@ import { useRouter } from "next/navigation";
 import { useAuth } from "@/lib/auth-context";
 import { api, ApiError, type ApprovalType, type DashboardData, type ReportResult } from "@/lib/api-client";
 import { AppHeader } from "@/components/app-header";
-import { FinanceOverview } from "@/components/overview/finance-overview";
+import { FinanceOverview, PRESETS, presetRange, type PresetKey } from "@/components/overview/finance-overview";
 import { StatusBadge, type BadgeTone } from "@/components/status-badge";
 import { formatCompact, formatQuantity, longDay } from "@/lib/format";
 
@@ -63,7 +63,7 @@ function buildAttention(attention: DashboardData["attention"]): AttentionItem[] 
     ...(attention.approvals ?? []).map((a) => ({
       key: `approval-${a.id}`,
       tone: "info" as const,
-      badge: "Решение",
+      badge: "Согласование",
       title: APPROVAL_TYPE_LABELS[a.type],
       text: `Ждёт вашего решения · от ${a.requestedBy.fullName}`,
       href: "/approvals",
@@ -72,7 +72,7 @@ function buildAttention(attention: DashboardData["attention"]): AttentionItem[] 
     })),
     ...(attention.lowStocks ?? []).map((s) => ({
       key: `stock-${s.warehouseId}-${s.sku}`,
-      tone: "neutral" as const,
+      tone: "warning" as const,
       badge: "Остаток",
       title: s.sku,
       text: `Осталось ${formatQuantity(s.available)} ${s.unit} на складе ${s.warehouseName}`,
@@ -88,6 +88,8 @@ export default function DashboardPage() {
   const [data, setData] = useState<DashboardData | null>(null);
   const [managers, setManagers] = useState<ReportResult | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [preset, setPreset] = useState<PresetKey>("month");
+  const [range, setRange] = useState<{ from: string; to: string } | null>(null); // null: server default = this month
   const canSeeSales = can("orders.view");
 
   useEffect(() => {
@@ -105,7 +107,10 @@ export default function DashboardPage() {
   // "Продажи по менеджерам" is the managers report for the current month
   useEffect(() => {
     if (!accessToken || !canSeeSales) return;
-    api.runReport(accessToken, "managers", {}).then(setManagers).catch(() => undefined);
+    api
+      .runReport(accessToken, "managers", {})
+      .then(setManagers)
+      .catch(() => undefined);
   }, [accessToken, canSeeSales]);
 
   if (isLoading || !user) {
@@ -123,8 +128,24 @@ export default function DashboardPage() {
     <main>
       <AppHeader
         title="Обзор"
-        subtitle={data ? `Сегодня, ${longDay(data.today)}` : undefined}
-        hint="Здесь видно, как идут продажи и что требует внимания. Нажмите «Открыть», чтобы сразу перейти к нужному клиенту или заказу."
+        hint="Как идут продажи и что требует внимания сегодня. Нажмите «Открыть» — сразу перейдёте к нужному клиенту или заказу."
+        actions={
+          <div className="segmented" role="group" aria-label="Период">
+            {PRESETS.map((p) => (
+              <button
+                key={p.key}
+                type="button"
+                aria-pressed={preset === p.key}
+                onClick={() => {
+                  setPreset(p.key);
+                  setRange(p.key === "month" ? null : presetRange(p.key));
+                }}
+              >
+                {p.label}
+              </button>
+            ))}
+          </div>
+        }
       />
 
       {error && <p className="neg">{error}</p>}
@@ -132,88 +153,120 @@ export default function DashboardPage() {
 
       {data && (
         <>
-          <FinanceOverview />
-
-          {data.stock && (
-            <section className="card" style={{ marginBottom: 24 }}>
-              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline", gap: 12, flexWrap: "wrap", marginBottom: 14 }}>
-                <div>
-                  <h2>Остатки на складах</h2>
-                  <div className={data.stock.running > 0 ? "small neg" : "small"}>
-                    {data.stock.products === 0
-                      ? "Товаров на складах пока нет"
-                      : data.stock.running > 0
-                        ? `Заканчивается или нет в наличии: ${data.stock.running} из ${data.stock.products}`
-                        : `Товаров: ${data.stock.products}, всё в наличии`}
-                  </div>
-                </div>
-                <Link href="/warehouses" className="btn">
-                  Все остатки
-                </Link>
+          {showsAttention && (
+            <section className="panel" style={{ marginBottom: 24 }}>
+              <div className="panel-head">
+                <h2>Требует вашего внимания</h2>
+                {attention.length > 0 && <span className="count">{attention.length}</span>}
+                <span className="app-spacer" />
+                <span className="small">{attention.length > 0 ? "Сначала — самое срочное" : `Сегодня, ${longDay(data.today)}`}</span>
               </div>
-              {data.stock.rows.length > 0 && (
-                <table className="tight">
-                  <thead>
-                    <tr>
-                      <th>Товар</th>
-                      <th className="num">На складе</th>
-                      <th className="num">В резерве</th>
-                      <th className="num">Доступно</th>
-                      <th>Состояние</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {data.stock.rows.map((row) => (
-                      <tr key={row.productId}>
-                        <td>
-                          {row.productName}
-                          <div className="small">{row.sku}</div>
-                        </td>
-                        <td className="num">{formatQuantity(row.onHand)}</td>
-                        <td className="num">{formatQuantity(row.reserved)}</td>
-                        <td className="num">
-                          <strong>{formatQuantity(row.available)}</strong> {row.unit}
-                        </td>
-                        <td>
-                          <StatusBadge tone={STOCK_STATE[row.state].tone}>{STOCK_STATE[row.state].label}</StatusBadge>
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              )}
-              {data.stock.products > data.stock.rows.length && (
-                <p className="small" style={{ marginTop: 10 }}>
-                  Показаны {data.stock.rows.length} из {data.stock.products} — сначала те, что заканчиваются.
+              {attention.length === 0 && (
+                <p className="small" style={{ padding: "16px 20px" }}>
+                  Срочных дел нет — всё спокойно.
                 </p>
               )}
+              {attention.map((item) => (
+                <div
+                  key={item.key}
+                  className="row"
+                  style={{
+                    flexWrap: "wrap",
+                    gap: "12px 16px",
+                    padding: "14px 20px",
+                  }}
+                >
+                  <span style={{ width: 116, flex: "none" }}>
+                    <StatusBadge tone={item.tone}>{item.badge}</StatusBadge>
+                  </span>
+                  <div style={{ flex: "1 1 300px", minWidth: 0 }}>
+                    <div style={{ fontWeight: 600, overflowWrap: "anywhere" }}>{item.title}</div>
+                    <div className="small">{item.text}</div>
+                  </div>
+                  <Link href={item.href} className="btn" style={{ height: 36 }}>
+                    {item.action}
+                  </Link>
+                </div>
+              ))}
             </section>
           )}
 
-          <div style={{ marginBottom: 24 }}>
-            {showsAttention && (
-              <section className="card">
-                <h2 style={{ marginBottom: 4 }}>Требует вашего внимания</h2>
-                {attention.length === 0 && <p className="small" style={{ paddingTop: 12 }}>Срочных дел нет — всё спокойно.</p>}
-                {attention.map((item) => (
-                  <div key={item.key} className="row">
-                    <StatusBadge tone={item.tone}>{item.badge}</StatusBadge>
-                    <div style={{ flex: 1, minWidth: 0 }}>
-                      <div style={{ overflowWrap: "anywhere" }}>{item.title}</div>
-                      <div className="small">{item.text}</div>
-                    </div>
-                    <Link href={item.href} className={item.primary ? "btn pri" : "btn"}>
-                      {item.action}
+          <FinanceOverview
+            range={range}
+            middle={
+              data.stock && (
+                <section className="panel" style={{ marginBottom: 24 }}>
+                  <div
+                    className="panel-head"
+                    style={{
+                      borderBottom: data.stock.rows.length > 0 ? undefined : "none",
+                    }}
+                  >
+                    <h2>Остатки готовой продукции</h2>
+                    <span className={data.stock.running > 0 ? "small neg" : "small"}>
+                      ·{" "}
+                      {data.stock.products === 0
+                        ? "товаров на складах пока нет"
+                        : data.stock.running > 0
+                          ? `заканчивается или нет в наличии: ${data.stock.running} из ${data.stock.products}`
+                          : "сначала те, что заканчиваются"}
+                    </span>
+                    <span className="app-spacer" />
+                    <Link href="/warehouses" style={{ fontWeight: 600, color: "var(--accent-ink)" }}>
+                      Весь склад →
                     </Link>
                   </div>
-                ))}
-              </section>
-            )}
-          </div>
+                  {data.stock.rows.length > 0 && (
+                    <div style={{ overflowX: "auto" }}>
+                      <table className="tight">
+                        <thead>
+                          <tr>
+                            <th>Товар</th>
+                            <th className="num">На складе</th>
+                            <th className="num">В резерве</th>
+                            <th className="num">Можно продать</th>
+                            <th>Состояние</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {data.stock.rows.map((row) => (
+                            <tr key={row.productId}>
+                              <td>
+                                <Link href={`/products/${row.productId}`} style={{ fontWeight: 600 }}>
+                                  {row.productName}
+                                </Link>
+                                <div className="small">{row.sku}</div>
+                              </td>
+                              <td className="num">{formatQuantity(row.onHand)}</td>
+                              <td className="num muted">{formatQuantity(row.reserved)}</td>
+                              <td className="num">
+                                <strong>{formatQuantity(row.available)}</strong> <span className="small">{row.unit}</span>
+                              </td>
+                              <td>
+                                <StatusBadge tone={STOCK_STATE[row.state].tone}>{STOCK_STATE[row.state].label}</StatusBadge>
+                              </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  )}
+                  {data.stock.products > data.stock.rows.length && (
+                    <div className="panel-foot small">
+                      Показаны {data.stock.rows.length} из {data.stock.products} — сначала те, что заканчиваются.
+                    </div>
+                  )}
+                </section>
+              )
+            }
+          />
 
           {managers && managers.rows.length > 0 && (
-            <section className="card" style={{ marginTop: 24 }}>
-              <h2 style={{ marginBottom: 14 }}>Продажи по менеджерам за месяц</h2>
+            <section className="panel">
+              <div className="panel-head">
+                <h2>Продажи по менеджерам</h2>
+                <span className="small">· этот месяц</span>
+              </div>
               <table className="tight">
                 <thead>
                   <tr>
@@ -229,10 +282,10 @@ export default function DashboardPage() {
                     const shipped = Number(row.shipped ?? 0);
                     return (
                       <tr key={String(row.group)}>
-                        <td style={{ padding: "14px 16px" }}>{row.group}</td>
-                        <td className="num" style={{ padding: "14px 16px" }}>{row.orders}</td>
-                        <td className="num" style={{ padding: "14px 16px" }}>{formatCompact(ordered)}</td>
-                        <td className="num" style={{ padding: "14px 16px" }}>{ordered > 0 ? `${Math.round((shipped / ordered) * 100)}%` : "—"}</td>
+                        <td>{row.group}</td>
+                        <td className="num">{row.orders}</td>
+                        <td className="num">{formatCompact(ordered)}</td>
+                        <td className="num">{ordered > 0 ? `${Math.round((shipped / ordered) * 100)}%` : "—"}</td>
                       </tr>
                     );
                   })}

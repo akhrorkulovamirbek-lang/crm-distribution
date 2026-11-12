@@ -134,8 +134,8 @@ export default function RolesPage() {
   const resources = [...new Set(catalog.map((p) => p.resource))];
 
   return (
-    <main style={{ padding: 32, maxWidth: 1080, margin: "0 auto" }}>
-      <AppHeader title="Роли и права" />
+    <main>
+      <AppHeader title="Настройки" hint="Отметьте, что роль может делать, и на что действует право: только свои клиенты, свой регион или вся компания." />
 
       {loadError && <p style={{ color: "var(--danger)" }}>{loadError}</p>}
 

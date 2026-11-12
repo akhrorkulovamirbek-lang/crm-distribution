@@ -82,8 +82,16 @@ export default function ProductsPage() {
   }
 
   return (
-    <main style={{ padding: 32, maxWidth: 960, margin: "0 auto" }}>
-      <AppHeader title="Товары" />
+    <main>
+      <AppHeader
+        title="Склад"
+        hint="Товары и сырьё: артикулы, единицы, минимальный остаток. Нажмите на товар, чтобы открыть карточку."
+        actions={
+          <button onClick={() => setShowCreateForm((v) => !v)} className="btn dark">
+            + Добавить товар
+          </button>
+        }
+      />
 
       <div style={{ display: "flex", gap: 12, alignItems: "center", marginBottom: 16, flexWrap: "wrap" }}>
         <form onSubmit={handleSearchSubmit} style={{ display: "flex", gap: 8 }}>
@@ -97,10 +105,6 @@ export default function ProductsPage() {
             Найти
           </button>
         </form>
-
-        <button onClick={() => setShowCreateForm((v) => !v)} style={primaryButtonStyle}>
-          + Добавить товар
-        </button>
       </div>
 
       {showCreateForm && (

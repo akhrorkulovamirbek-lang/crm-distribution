@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { Pencil, Plus } from "lucide-react";
+import { Pencil } from "lucide-react";
 import { useAuth } from "@/lib/auth-context";
 import { api, ApiError, PACKAGING_LABELS, type OrderRecord, type OrderStatus } from "@/lib/api-client";
 import { AppHeader } from "@/components/app-header";
@@ -17,7 +17,10 @@ import { formatMoney, formatQuantity, plural } from "@/lib/format";
 /** The quick filters above the list: the states a manager actually looks for. */
 const QUICK: { label: string; statuses: OrderStatus[] | null }[] = [
   { label: "Все", statuses: null },
-  { label: "В работе", statuses: ["CONFIRMED", "READY_TO_SHIP", "PARTIALLY_SHIPPED"] },
+  {
+    label: "В работе",
+    statuses: ["CONFIRMED", "READY_TO_SHIP", "PARTIALLY_SHIPPED"],
+  },
   { label: "На согласовании", statuses: ["PENDING_APPROVAL"] },
   { label: "Черновики", statuses: ["DRAFT"] },
   { label: "Закрытые", statuses: ["CLOSED"] },
@@ -102,7 +105,10 @@ function specFor(key: ColKey, rows: OrderRecord[]): ColumnFilterSpec {
   for (const o of rows) {
     const t = textOf(o, key);
     const prev = counts.get(t);
-    counts.set(t, { count: (prev?.count ?? 0) + 1, at: Math.max(prev?.at ?? 0, new Date(o.createdAt).getTime()) });
+    counts.set(t, {
+      count: (prev?.count ?? 0) + 1,
+      at: Math.max(prev?.at ?? 0, new Date(o.createdAt).getTime()),
+    });
   }
   return {
     kind: "values",
@@ -127,7 +133,10 @@ export default function OrdersPage() {
   const [listError, setListError] = useState<string | null>(null);
   const [quickIndex, setQuickIndex] = useState(0);
   const [filters, setFilters] = useState<Filters>({});
-  const [sort, setSort] = useState<{ key: ColKey; dir: 1 | -1 }>({ key: "date", dir: -1 });
+  const [sort, setSort] = useState<{ key: ColKey; dir: 1 | -1 }>({
+    key: "date",
+    dir: -1,
+  });
   const [page, setPage] = useState(1);
   const [editing, setEditing] = useState<OrderRecord | null>(null);
   const [note, setNote] = useState<string | null>(null);
@@ -193,29 +202,39 @@ export default function OrdersPage() {
     <main>
       <AppHeader
         title="Заказы"
-        subtitle={orders ? `${plural(rows.length, ["заказ", "заказа", "заказов"])}${rows.length !== orders.length ? ` из ${orders.length}` : ""}` : undefined}
-        hint="Нажмите на название колонки, чтобы выбрать значения или задать «от / до» и отсортировать. Карандаш в строке — изменить машину, упаковку или количество. Нажмите на заказ, чтобы открыть его."
+        hint="Нажмите на строку, чтобы открыть заказ. Карандаш — быстро поменять машину, упаковку или объём. Название колонки — выбрать значения, «от / до» и сортировку."
+        actions={<ExportButton type="orders" label="Экспорт в Excel" requires={["orders.export", "orders.view"]} />}
       />
 
-      <div className="toolbar">
+      <div className="tabs" role="tablist" aria-label="Статус заказа">
         {QUICK.map((q, index) => (
           <button
             key={q.label}
             type="button"
-            className="chip"
-            aria-pressed={index === quickIndex}
+            role="tab"
+            className="tab"
+            aria-selected={index === quickIndex}
             onClick={() => {
               setQuickIndex(index);
               setPage(1);
             }}
           >
             {q.label}
+            {orders && (
+              <span className={index === quickIndex ? "tab-count on" : "tab-count"}>
+                {q.statuses ? orders.filter((o) => q.statuses!.includes(o.status)).length : orders.length}
+              </span>
+            )}
           </button>
         ))}
-        {filtered && (
+      </div>
+
+      {filtered && (
+        <div className="toolbar">
           <button
             type="button"
             className="btn ghost"
+            style={{ color: "var(--accent-ink)" }}
             onClick={() => {
               setFilters({});
               setPage(1);
@@ -223,132 +242,118 @@ export default function OrdersPage() {
           >
             Сбросить фильтры
           </button>
-        )}
-        <span className="app-spacer" />
-        <ExportButton type="orders" label="Экспорт" requires={["orders.export", "orders.view"]} />
-        {can("orders.create") && (
-          <Link href="/orders/new" className="btn pri">
-            <Plus size={18} aria-hidden />
-            Новый заказ
-          </Link>
-        )}
-      </div>
-
-      {note && <p className="small" style={{ marginBottom: 12 }}>{note}</p>}
-      {listError && <p className="neg">{listError}</p>}
-
-      <div style={{ overflowX: "auto" }}>
-        <table className="tight">
-          <thead>
-            <tr>
-              {columns.map((c) => (
-                <ColumnFilterHeader
-                  key={c.key}
-                  label={c.label}
-                  numeric={NUMERIC.includes(c.key)}
-                  spec={specFor(c.key, applyFilters(base, filters, c.key))}
-                  value={filters[c.key]}
-                  onChange={(v) => setFilter(c.key, v)}
-                  sortDir={sort.key === c.key ? sort.dir : null}
-                  onSort={(dir) => setSort({ key: c.key, dir })}
-                />
-              ))}
-              {canEdit && <th />}
-            </tr>
-          </thead>
-          <tbody>
-            {shown.map((o) => {
-              const finished = o.status === "CLOSED" || o.status === "CANCELLED" || o.status === "REJECTED";
-              const price = priceOf(o);
-              return (
-                <tr key={o.id} className="click" onClick={() => router.push(`/orders/${o.id}`)}>
-                  <td>
-                    <Link href={`/orders/${o.id}`} className="row-link" onClick={(e) => e.stopPropagation()} style={{ fontWeight: 600 }}>
-                      {o.orderNumber}
-                    </Link>
-                  </td>
-                  <td className="small">{dateOf(o)}</td>
-                  <td>
-                    {o.client.name}
-                    <div className="small">{o.legalEntity.name}</div>
-                  </td>
-                  <td>{o.assignedManager.fullName}</td>
-                  <td>{o.vehicleNumber ?? <span className="small">—</span>}</td>
-                  <td>{textOf(o, "grade")}</td>
-                  <td>{o.packaging ? PACKAGING_LABELS[o.packaging] : <span className="small">—</span>}</td>
-                  <td className="num">{formatQuantity(tonnesOf(o))}</td>
-                  <td className="num">{price ? formatMoney(Math.round(price * 100) / 100) : "—"}</td>
-                  <td className="num">
-                    <strong>{formatMoney(amountOf(o))}</strong>
-                  </td>
-                  <td>
-                    <StatusBadge tone={ORDER_STATUS_TONES[o.status]}>{ORDER_STATUS_LABELS[o.status]}</StatusBadge>
-                  </td>
-                  {canEdit && (
-                    <td className="num">
-                      {!finished && (
-                        <button
-                          type="button"
-                          className="btn sm ghost"
-                          title="Изменить"
-                          aria-label={`Изменить заказ ${o.orderNumber}`}
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            setNote(null);
-                            setEditing(o);
-                          }}
-                        >
-                          <Pencil size={15} aria-hidden />
-                        </button>
-                      )}
-                    </td>
-                  )}
-                </tr>
-              );
-            })}
-            {orders && shown.length === 0 && (
-              <tr>
-                <td colSpan={columns.length + (canEdit ? 1 : 0)} className="small">
-                  {orders.length === 0 ? "Заказов пока нет — создайте первый кнопкой «Новый заказ»." : "Под выбранные фильтры заказов нет."}
-                </td>
-              </tr>
-            )}
-          </tbody>
-          {rows.length > 0 && (
-            <tfoot>
-              <tr>
-                <td colSpan={7}>
-                  <strong>Итого по {plural(rows.length, ["заказу", "заказам", "заказам"])}</strong>
-                </td>
-                <td className="num">
-                  <strong>{formatQuantity(totalTonnes)}</strong>
-                </td>
-                <td className="num">{totalTonnes > 0 ? formatMoney(Math.round((totalAmount / totalTonnes) * 100) / 100) : ""}</td>
-                <td className="num">
-                  <strong>{formatMoney(totalAmount)}</strong>
-                </td>
-                <td colSpan={canEdit ? 2 : 1} />
-              </tr>
-            </tfoot>
-          )}
-        </table>
-      </div>
-
-      {rows.length > PAGE_SIZE && (
-        <div className="small" style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 12, marginTop: 12 }}>
-          <span>
-            Показано {(currentPage - 1) * PAGE_SIZE + 1}–{Math.min(currentPage * PAGE_SIZE, rows.length)} из {rows.length}
-          </span>
-          <span style={{ display: "flex", gap: 4 }}>
-            <button type="button" className="btn ghost sm" disabled={currentPage <= 1} onClick={() => setPage(currentPage - 1)}>
-              ‹ Назад
-            </button>
-            <button type="button" className="btn ghost sm" disabled={currentPage >= pageCount} onClick={() => setPage(currentPage + 1)}>
-              Вперёд ›
-            </button>
-          </span>
         </div>
       )}
+
+      {note && (
+        <p className="small" style={{ marginBottom: 12 }}>
+          {note}
+        </p>
+      )}
+      {listError && <p className="neg">{listError}</p>}
+
+      <section className="panel" aria-label="Список заказов">
+        <div style={{ overflowX: "auto" }}>
+          <table className="tight">
+            <thead>
+              <tr>
+                {columns.map((c) => (
+                  <ColumnFilterHeader
+                    key={c.key}
+                    label={c.label}
+                    numeric={NUMERIC.includes(c.key)}
+                    spec={specFor(c.key, applyFilters(base, filters, c.key))}
+                    value={filters[c.key]}
+                    onChange={(v) => setFilter(c.key, v)}
+                    sortDir={sort.key === c.key ? sort.dir : null}
+                    onSort={(dir) => setSort({ key: c.key, dir })}
+                  />
+                ))}
+                {canEdit && <th />}
+              </tr>
+            </thead>
+            <tbody>
+              {shown.map((o) => {
+                const finished = o.status === "CLOSED" || o.status === "CANCELLED" || o.status === "REJECTED";
+                const price = priceOf(o);
+                return (
+                  <tr key={o.id} className="click" onClick={() => router.push(`/orders/${o.id}`)}>
+                    <td>
+                      <Link href={`/orders/${o.id}`} className="row-link" onClick={(e) => e.stopPropagation()} style={{ fontWeight: 600 }}>
+                        {o.orderNumber}
+                      </Link>
+                    </td>
+                    <td className="small">{dateOf(o)}</td>
+                    <td>
+                      {o.client.name}
+                      <div className="small">{o.legalEntity.name}</div>
+                    </td>
+                    <td>{o.assignedManager.fullName}</td>
+                    <td>{o.vehicleNumber ?? <span className="small">—</span>}</td>
+                    <td>{textOf(o, "grade")}</td>
+                    <td>{o.packaging ? PACKAGING_LABELS[o.packaging] : <span className="small">—</span>}</td>
+                    <td className="num">{formatQuantity(tonnesOf(o))}</td>
+                    <td className="num">{price ? formatMoney(Math.round(price * 100) / 100) : "—"}</td>
+                    <td className="num">
+                      <strong>{formatMoney(amountOf(o))}</strong>
+                    </td>
+                    <td>
+                      <StatusBadge tone={ORDER_STATUS_TONES[o.status]}>{ORDER_STATUS_LABELS[o.status]}</StatusBadge>
+                    </td>
+                    {canEdit && (
+                      <td className="num">
+                        {!finished && (
+                          <button
+                            type="button"
+                            className="btn sm ghost icon"
+                            title="Изменить"
+                            aria-label={`Изменить заказ ${o.orderNumber}`}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              setNote(null);
+                              setEditing(o);
+                            }}
+                          >
+                            <Pencil size={18} strokeWidth={1.8} aria-hidden />
+                          </button>
+                        )}
+                      </td>
+                    )}
+                  </tr>
+                );
+              })}
+              {orders && shown.length === 0 && (
+                <tr>
+                  <td colSpan={columns.length + (canEdit ? 1 : 0)} className="small">
+                    {orders.length === 0 ? "Заказов пока нет — создайте первый кнопкой «Новый заказ»." : "Под выбранные фильтры заказов нет."}
+                  </td>
+                </tr>
+              )}
+            </tbody>
+          </table>
+        </div>
+        {rows.length > 0 && (
+          <div className="panel-foot">
+            <strong>
+              Итого по {plural(rows.length, ["заказу", "заказам", "заказам"])}: {formatQuantity(totalTonnes)} т · {formatMoney(totalAmount)}
+            </strong>
+            <span className="app-spacer" />
+            <span className="small">
+              Показано {(currentPage - 1) * PAGE_SIZE + 1}–{Math.min(currentPage * PAGE_SIZE, rows.length)} из {rows.length}
+            </span>
+            {pageCount > 1 && (
+              <>
+                <button type="button" className="btn sm" disabled={currentPage <= 1} onClick={() => setPage(currentPage - 1)} aria-label="Предыдущая страница">
+                  ‹ Назад
+                </button>
+                <button type="button" className="btn sm" disabled={currentPage >= pageCount} onClick={() => setPage(currentPage + 1)} aria-label="Следующая страница">
+                  Вперёд ›
+                </button>
+              </>
+            )}
+          </div>
+        )}
+      </section>
 
       {editing && (
         <EditOrderDialog

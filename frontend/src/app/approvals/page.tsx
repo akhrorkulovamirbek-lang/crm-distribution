@@ -79,20 +79,17 @@ export default function ApprovalsPage() {
   }
 
   return (
-    <main style={{ padding: 32, maxWidth: 1040, margin: "0 auto" }}>
-      <AppHeader title="Согласования" />
+    <main>
+      <AppHeader
+        title="Согласования"
+        hint="Заказы сверх лимита, изменения и отмены заказов, корректировки долга и бонусов ждут решения руководителя. Одобрите или отклоните прямо в строке."
+      />
 
-      <div style={{ display: "flex", gap: 8, marginBottom: 16 }}>
-        <button
-          onClick={() => setTab("to-approve")}
-          style={tab === "to-approve" ? primaryButtonStyle : secondaryButtonStyle}
-        >
+      <div className="tabs" role="tablist" aria-label="Какие запросы показать">
+        <button type="button" role="tab" className="tab" aria-selected={tab === "to-approve"} onClick={() => setTab("to-approve")}>
           Мне на согласование
         </button>
-        <button
-          onClick={() => setTab("requested")}
-          style={tab === "requested" ? primaryButtonStyle : secondaryButtonStyle}
-        >
+        <button type="button" role="tab" className="tab" aria-selected={tab === "requested"} onClick={() => setTab("requested")}>
           Мои запросы
         </button>
       </div>

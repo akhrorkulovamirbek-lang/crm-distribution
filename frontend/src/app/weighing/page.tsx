@@ -64,21 +64,29 @@ export default function WeighingPage() {
   const lineOf = (w: WeighingRecord) => lines.find((l) => l.orderItemId === w.orderItem.id);
 
   return (
-    <main>
+    <main className="weigh">
       <AppHeader
         title="Весовая"
         subtitle={`На парковке: ${queued.length} · на погрузке: ${loading.length} · отгружено за сутки: ${formatQuantity(shippedTonnes)} т`}
-        hint="Охрана отмечает приехавшую машину — она встаёт в очередь. Оператор взвешивает по очереди. Если у клиента долг или превышен кредитный лимит, машина ждёт на парковке, пока клиент не оплатит или руководство не разрешит."
+        hint="Три шага: машина приехала → взвесили пустую и отправили на погрузку → взвесили гружёную и распечатали накладную. Если у клиента долг или превышен лимит, машина ждёт на парковке, пока клиент не оплатит или руководство не разрешит."
       />
 
       {error && <p className="neg">{error}</p>}
 
-      <section className="card" style={{ marginBottom: 24 }}>
-        <h2 style={{ marginBottom: 4 }}>Очередь на парковке</h2>
-        <p className="small" style={{ marginBottom: 14 }}>По порядку приезда. Красная метка — у клиента долг или превышен лимит: машина ждёт оплату или разрешение руководства.</p>
+      <section className="panel" style={{ marginBottom: 24 }}>
+        <div className="panel-head">
+          <h2>Очередь на парковке</h2>
+          {queued.length > 0 && <span className="tab-count on">{queued.length}</span>}
+          <span className="small" style={{ flexBasis: "100%" }}>
+            По порядку приезда. Красная метка — у клиента долг или превышен лимит: машина ждёт оплату или разрешение руководства.
+          </span>
+        </div>
         {queued.length === 0 ? (
-          <p className="small">На парковке никого нет.</p>
+          <p className="small" style={{ padding: "16px 20px" }}>
+            На парковке никого нет.
+          </p>
         ) : (
+          <div style={{ overflowX: "auto" }}>
           <table className="tight">
             <thead>
               <tr>
@@ -98,10 +106,13 @@ export default function WeighingPage() {
               ))}
             </tbody>
           </table>
+          </div>
         )}
       </section>
 
-      <h2 style={{ margin: "8px 0 14px" }}>На погрузке</h2>
+      <h2 style={{ margin: "8px 0 14px", display: "flex", alignItems: "center", gap: 10 }}>
+        На погрузке {loading.length > 0 && <span className="tab-count on">{loading.length}</span>}
+      </h2>
       {loading.length === 0 && <p className="small" style={{ marginBottom: 24 }}>Сейчас ни одна машина не грузится.</p>}
       <div className="grid3" style={{ marginBottom: 28 }}>
         {loading.map((w) => (
@@ -457,46 +468,84 @@ function LoadingCard({
   }
 
 
+  const plan = line?.remainingTonnes ?? null;
+
   return (
-    <div className="card">
-      <div style={{ display: "flex", justifyContent: "space-between", gap: 10, alignItems: "baseline" }}>
-        <strong style={{ fontSize: 18 }}>{weighing.vehicleNumber}</strong>
+    <div className="card" style={{ display: "flex", flexDirection: "column", gap: 14 }}>
+      <div style={{ display: "flex", justifyContent: "space-between", gap: 10, alignItems: "center" }}>
+        <strong className="plate">{weighing.vehicleNumber}</strong>
         <StatusBadge tone="info">Грузится</StatusBadge>
       </div>
 
-      <div style={{ margin: "12px 0" }}>
-        {weighing.order.client.name}
+      <div>
+        <div style={{ fontWeight: 600 }}>{weighing.order.client.name}</div>
         <div className="small">
           <ProductLine weighing={weighing} /> · {weighing.order.orderNumber}
-          {line && ` · осталось по заказу ${formatQuantity(line.remainingTonnes)} т`}
         </div>
       </div>
 
-      <div className="small">
-        Пустая: <strong style={{ color: "var(--text)" }}>{tonnes(weighing.tareWeight)}</strong>
-        {weighing.tareAt && ` · ${time(weighing.tareAt)}`}
-      </div>
+      <ol className="weigh-steps" aria-label="Шаги взвешивания">
+        <li className="done">
+          <b aria-hidden>✓</b>
+          <span>
+            Пустая машина
+            <small>
+              {tonnes(weighing.tareWeight)}
+              {weighing.tareAt && ` · ${time(weighing.tareAt)}`}
+            </small>
+          </span>
+        </li>
+        <li className="done">
+          <b aria-hidden>✓</b>
+          <span>
+            Погрузка
+            <small>отправлена на погрузку</small>
+          </span>
+        </li>
+        <li className="on">
+          <b aria-hidden>3</b>
+          <span>
+            Гружёная машина
+            <small>{gross ? `${formatQuantity(Number(gross))} т` : "взвесьте после погрузки"}</small>
+          </span>
+        </li>
+      </ol>
 
       {canWeigh && (
-        <form onSubmit={complete} style={{ marginTop: 14 }}>
+        <form onSubmit={complete} style={{ display: "flex", flexDirection: "column", gap: 12 }}>
           <label className="field">
             <span className="lbl">Вес гружёной машины, тонн</span>
-            <input className="input" type="number" min="0.001" step="0.001" value={gross} onChange={(e) => setGross(e.target.value)} required placeholder="70" />
+            <input className="input big" type="number" min="0.001" step="0.001" value={gross} onChange={(e) => setGross(e.target.value)} required placeholder="0,000" inputMode="decimal" />
           </label>
           {net !== null && (
-            <p className={net <= 0 || over ? "small neg" : "small"} style={{ marginTop: 8 }}>
-              {net <= 0
-                ? "Гружёная машина должна весить больше пустой"
-                : over
-                  ? `Загружено ${formatQuantity(net)} т — это больше, чем осталось по заказу`
-                  : `Загружено: ${formatQuantity(net)} т`}
-            </p>
+            <div className="weigh-result">
+              <div>
+                <span className="small">Нетто (цемент)</span>
+                <strong className={net <= 0 ? "neg" : undefined}>{formatQuantity(net)} т</strong>
+              </div>
+              {plan !== null && (
+                <div>
+                  <span className="small">Осталось по заказу</span>
+                  <strong>{formatQuantity(plan)} т</strong>
+                </div>
+              )}
+              {plan !== null && net > 0 && (
+                <div>
+                  <span className="small">Разница</span>
+                  <strong className={over ? "neg" : undefined}>
+                    {net - plan > 0 ? "+" : ""}
+                    {formatQuantity(Math.round((net - plan) * 1000) / 1000)} т
+                  </strong>
+                </div>
+              )}
+            </div>
           )}
-          <div style={{ display: "flex", gap: 8, marginTop: 12, flexWrap: "wrap" }}>
-            <button type="submit" disabled={isSaving || net === null || net <= 0} className="btn pri">
-              {isSaving ? "Оформление..." : "Отгрузить и распечатать накладную"}
-            </button>
-          </div>
+          {net !== null && (net <= 0 || over) && (
+            <p className="small neg">{net <= 0 ? "Гружёная машина должна весить больше пустой" : `Загружено ${formatQuantity(net)} т — это больше, чем осталось по заказу`}</p>
+          )}
+          <button type="submit" disabled={isSaving || net === null || net <= 0} className="btn pri">
+            {isSaving ? "Оформление..." : "Отгрузить и распечатать накладную"}
+          </button>
         </form>
       )}
 

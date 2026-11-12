@@ -6,9 +6,9 @@ import { useAuth } from "@/lib/auth-context";
 import { api, ApiError, type OverviewData } from "@/lib/api-client";
 import { formatCompact, formatDay, formatMoney, formatQuantity, weekdayOf } from "@/lib/format";
 
-type PresetKey = "today" | "week" | "month" | "quarter" | "year";
+export type PresetKey = "today" | "week" | "month" | "quarter" | "year";
 
-const PRESETS: { key: PresetKey; label: string }[] = [
+export const PRESETS: { key: PresetKey; label: string }[] = [
   { key: "today", label: "Сегодня" },
   { key: "week", label: "7 дней" },
   { key: "month", label: "Месяц" },
@@ -21,7 +21,7 @@ const MONTHS = ["янв", "фев", "мар", "апр", "май", "июн", "и�
 const iso = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
 
 /** Dates of a preset, from the viewer's today. Only called from a click, never in render. */
-function presetRange(key: PresetKey): { from: string; to: string } {
+export function presetRange(key: PresetKey): { from: string; to: string } {
   const now = new Date();
   const to = iso(now);
   const start = new Date(now);
@@ -77,11 +77,10 @@ function TopTable({ title, rows, empty }: { title: string; rows: { name: string;
   );
 }
 
-/** The money-and-tonnes half of Обзор: period, KPIs, sales dynamics, cash, tops, settlements. */
-export function FinanceOverview() {
+/** The money-and-tonnes half of Обзор: KPIs, shipments by day, settlements; then `middle` (the
+ * stock panel), cash, tops and supplier prepayments. The period is chosen in the page head. */
+export function FinanceOverview({ range, middle }: { range: { from: string; to: string } | null; middle?: React.ReactNode }) {
   const { accessToken } = useAuth();
-  const [preset, setPreset] = useState<PresetKey>("month");
-  const [range, setRange] = useState<{ from: string; to: string } | null>(null); // null: server default = this month
   const [data, setData] = useState<OverviewData | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [measure, setMeasure] = useState<"tonnes" | "amount">("tonnes");
@@ -97,11 +96,6 @@ export function FinanceOverview() {
       .catch((err) => setError(err instanceof ApiError ? err.message : "Не удалось загрузить показатели"));
   }, [accessToken, range]);
 
-  function choose(key: PresetKey) {
-    setPreset(key);
-    setRange(key === "month" ? null : presetRange(key));
-  }
-
   if (error) return <p className="neg">{error}</p>;
   if (!data) return <p className="small">Загрузка...</p>;
 
@@ -114,35 +108,26 @@ export function FinanceOverview() {
 
   return (
     <>
-      <div className="toolbar" style={{ justifyContent: "space-between" }}>
-        <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
-          {PRESETS.map((p) => (
-            <button key={p.key} type="button" className="chip" aria-pressed={preset === p.key} onClick={() => choose(p.key)}>
-              {p.label}
-            </button>
-          ))}
-        </div>
-        <span className="small">{periodText}</span>
-      </div>
-
       <div className="kpis">
         {sales && (
           <>
             <div className="card">
-              <div className="small">Оборот</div>
+              <div className="kpi-label">Оборот</div>
               <div className="kpi-value">{formatCompact(sales.turnover)}</div>
-              <div className="small">отгружено на {formatMoney(sales.turnover)}</div>
+              <div className="small">отгружено · {periodText}</div>
             </div>
             <div className="card">
-              <div className="small">Продано</div>
-              <div className="kpi-value">{formatQuantity(sales.tonnes)} т</div>
+              <div className="kpi-label">Продано</div>
+              <div className="kpi-value">
+                {formatQuantity(sales.tonnes)} <small>т</small>
+              </div>
               <div className="small">машин: {sales.shipments}</div>
             </div>
           </>
         )}
         {profit && (
           <div className="card">
-            <div className="small">Прибыль</div>
+            <div className="kpi-label">Прибыль</div>
             <div className="kpi-value" style={profit.profit < 0 ? { color: "var(--danger)" } : undefined}>
               {profit.revenue > 0 ? formatCompact(profit.profit) : "—"}
             </div>
@@ -153,7 +138,7 @@ export function FinanceOverview() {
         )}
         {cashNet !== null && (
           <div className="card">
-            <div className="small">Касса за период</div>
+            <div className="kpi-label">Касса за период</div>
             <div className="kpi-value" style={cashNet < 0 ? { color: "var(--danger)" } : undefined}>
               {cashNet >= 0 ? "+" : ""}
               {formatCompact(cashNet)}
@@ -170,16 +155,20 @@ export function FinanceOverview() {
         </p>
       )}
 
-      <div className="grid2" style={{ marginBottom: 24 }}>
+      {(sales || clientsBalance || suppliers) && (
+        <div style={{ display: "flex", flexWrap: "wrap", gap: 16, marginBottom: 24 }}>
         {sales && (
-          <section className="card">
+          <section className="card" style={{ flex: "2 1 480px", minWidth: 0 }}>
             <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 12, marginBottom: 14 }}>
-              <h2>Динамика продаж</h2>
+              <div style={{ display: "flex", alignItems: "baseline", gap: 8 }}>
+                <h2>Отгрузки по дням</h2>
+                <span className="small">{measure === "tonnes" ? "тонн" : "сумма"} · {periodText}</span>
+              </div>
               <div style={{ display: "flex", gap: 6 }}>
-                <button type="button" className="chip" aria-pressed={measure === "tonnes"} onClick={() => setMeasure("tonnes")} style={{ height: 30 }}>
+                <button type="button" className="chip" aria-pressed={measure === "tonnes"} onClick={() => setMeasure("tonnes")} style={{ height: 30, fontSize: 13 }}>
                   Тонны
                 </button>
-                <button type="button" className="chip" aria-pressed={measure === "amount"} onClick={() => setMeasure("amount")} style={{ height: 30 }}>
+                <button type="button" className="chip" aria-pressed={measure === "amount"} onClick={() => setMeasure("amount")} style={{ height: 30, fontSize: 13 }}>
                   Сумма
                 </button>
               </div>
@@ -188,7 +177,7 @@ export function FinanceOverview() {
               <p className="small">За этот период отгрузок не было</p>
             ) : (
               <>
-                <div className="bars" style={{ gap: dynamics.length > 20 ? 3 : 10 }}>
+                <div className="bars" style={{ gap: dynamics.length > 20 ? 3 : 8 }}>
                   {dynamics.map((p) => (
                     <div
                       key={p.label}
@@ -198,7 +187,7 @@ export function FinanceOverview() {
                     />
                   ))}
                 </div>
-                <div className="axis" style={{ gap: dynamics.length > 20 ? 3 : 10 }}>
+                <div className="axis" style={{ gap: dynamics.length > 20 ? 3 : 8 }}>
                   {dynamics.map((p, i) => (
                     <span key={p.label} style={{ fontSize: 12 }}>
                       {sales.groupedBy === "month"
@@ -218,49 +207,10 @@ export function FinanceOverview() {
           </section>
         )}
 
-        {(cashIn || cashOut) && (
-          <section className="card">
-            <h2 style={{ marginBottom: 8 }}>Касса</h2>
-            {cashIn && (
-              <>
-                <div className="lbl" style={{ margin: "10px 0 2px" }}>Приход — оплаты клиентов</div>
-                <Line label="Наличные">{formatMoney(cashIn.cash)}</Line>
-                <Line label="Перечисление">{formatMoney(cashIn.transfer)}</Line>
-                <Line label="Всего пришло" strong>
-                  <Money value={cashIn.total} tone="pos" />
-                </Line>
-              </>
-            )}
-            {cashOut && (
-              <>
-                <div className="lbl" style={{ margin: "16px 0 2px" }}>Расход</div>
-                <Line label="Наличные">{formatMoney(cashOut.cash)}</Line>
-                <Line label="Перечисление">{formatMoney(cashOut.transfer)}</Line>
-                <Line label="Всего ушло" strong>
-                  <Money value={cashOut.total} tone={cashOut.total > 0 ? "neg" : undefined} />
-                </Line>
-                <div className="small" style={{ marginTop: 6 }}>
-                  из них поставщикам {formatMoney(cashOut.toSuppliers)}, прочие расходы {formatMoney(cashOut.otherExpenses)} ·{" "}
-                  <Link href="/expenses">все расходы</Link>
-                </div>
-              </>
-            )}
-          </section>
-        )}
-      </div>
-
-      {sales && (
-        <div className="grid2" style={{ marginBottom: 24 }}>
-          <TopTable title="Топ клиентов" rows={sales.topClients} empty="За этот период отгрузок не было" />
-          <TopTable title="Топ марок с упаковкой" rows={sales.topGrades} empty="За этот период отгрузок не было" />
-        </div>
-      )}
-
-      {(clientsBalance || suppliers) && (
-        <div className="grid2" style={{ marginBottom: 24 }}>
-          <section className="card">
-            <h2 style={{ marginBottom: 8 }}>Взаиморасчёты</h2>
-            <p className="small" style={{ marginBottom: 6 }}>На сегодня, без учёта периода</p>
+          {(clientsBalance || suppliers) && (
+          <section className="card" style={{ flex: "1 1 300px", minWidth: 0, display: "flex", flexDirection: "column" }}>
+            <h2>Взаиморасчёты</h2>
+            <p className="small" style={{ marginBottom: 8 }}>На сегодня, без учёта периода</p>
             {clientsBalance && (
               <>
                 <Line label="Клиенты должны нам" strong>
@@ -290,8 +240,50 @@ export function FinanceOverview() {
                 ))}
               </>
             )}
+            <div style={{ flex: 1 }} />
+            {clientsBalance && (
+              <Link href="/debts" style={{ fontWeight: 600, paddingTop: 10 }}>
+                Все долги и оплаты →
+              </Link>
+            )}
           </section>
+          )}
+        </div>
+      )}
 
+      {middle}
+
+      {(cashIn || cashOut || suppliers) && (
+        <div className="grid2" style={{ marginBottom: 24 }}>
+        {(cashIn || cashOut) && (
+          <section className="card">
+            <h2 style={{ marginBottom: 8 }}>Касса</h2>
+            {cashIn && (
+              <>
+                <div className="lbl" style={{ margin: "10px 0 2px" }}>Приход — оплаты клиентов</div>
+                <Line label="Наличные">{formatMoney(cashIn.cash)}</Line>
+                <Line label="Перечисление">{formatMoney(cashIn.transfer)}</Line>
+                <Line label="Всего пришло" strong>
+                  <Money value={cashIn.total} tone="pos" />
+                </Line>
+              </>
+            )}
+            {cashOut && (
+              <>
+                <div className="lbl" style={{ margin: "16px 0 2px" }}>Расход</div>
+                <Line label="Наличные">{formatMoney(cashOut.cash)}</Line>
+                <Line label="Перечисление">{formatMoney(cashOut.transfer)}</Line>
+                <Line label="Всего ушло" strong>
+                  <Money value={cashOut.total} tone={cashOut.total > 0 ? "neg" : undefined} />
+                </Line>
+                <div className="small" style={{ marginTop: 6 }}>
+                  из них поставщикам {formatMoney(cashOut.toSuppliers)}, прочие расходы {formatMoney(cashOut.otherExpenses)} ·{" "}
+                  <Link href="/expenses">все расходы</Link>
+                </div>
+              </>
+            )}
+          </section>
+        )}
           {suppliers && (
             <section className="card">
               <h2 style={{ marginBottom: 8 }}>Переплаты поставщикам</h2>
@@ -314,6 +306,14 @@ export function FinanceOverview() {
           )}
         </div>
       )}
+
+      {sales && (
+        <div className="grid2" style={{ marginBottom: 24 }}>
+          <TopTable title="Топ клиентов" rows={sales.topClients} empty="За этот период отгрузок не было" />
+          <TopTable title="Топ марок с упаковкой" rows={sales.topGrades} empty="За этот период отгрузок не было" />
+        </div>
+      )}
+
     </>
   );
 }

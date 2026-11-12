@@ -4,25 +4,25 @@ import type { CSSProperties } from "react";
  * classes in globals.css (new screens use the classes directly); colours and radii come from the
  * design tokens — nothing here names a literal colour. */
 
-export const cellStyle: CSSProperties = { padding: "14px 16px" };
+export const cellStyle: CSSProperties = { padding: "12px 16px" };
 
 export const labelStyle: CSSProperties = {
   display: "flex",
   flexDirection: "column",
-  gap: 8,
-  fontSize: 15,
-  fontWeight: 600,
-  color: "var(--text-muted)",
+  gap: 6,
+  fontSize: 13,
+  fontWeight: 500,
+  color: "var(--text-2)",
 };
 
 export const inputStyle: CSSProperties = {
-  height: 42,
-  padding: "0 14px",
+  height: 40,
+  padding: "0 12px",
   borderRadius: "var(--radius)",
-  border: "1px solid var(--border-strong)",
+  border: "1px solid var(--border-input)",
   background: "var(--surface)",
   color: "var(--text)",
-  fontSize: 16,
+  fontSize: 14,
   fontWeight: 400,
 };
 
@@ -31,10 +31,11 @@ const buttonBase: CSSProperties = {
   alignItems: "center",
   justifyContent: "center",
   gap: 8,
-  height: 42,
-  padding: "0 20px",
-  borderRadius: "var(--pill)",
-  fontSize: 16,
+  height: 40,
+  padding: "0 16px",
+  borderRadius: "var(--radius)",
+  fontSize: 14,
+  fontWeight: 600,
   whiteSpace: "nowrap",
   cursor: "pointer",
 };
@@ -44,12 +45,11 @@ export const primaryButtonStyle: CSSProperties = {
   border: "1px solid var(--accent)",
   background: "var(--accent)",
   color: "var(--on-accent)",
-  fontWeight: 600,
 };
 
 export const secondaryButtonStyle: CSSProperties = {
   ...buttonBase,
-  border: "1px solid var(--border-strong)",
+  border: "1px solid var(--border-input)",
   background: "var(--surface)",
   color: "var(--text)",
 };
@@ -57,21 +57,21 @@ export const secondaryButtonStyle: CSSProperties = {
 /** A button that sits inside a table row or next to a line of text. */
 export const compactButtonStyle: CSSProperties = {
   ...secondaryButtonStyle,
-  height: 32,
+  height: 34,
   padding: "0 12px",
-  fontSize: 14,
+  fontSize: 13,
 };
 
 export const formRowStyle: CSSProperties = {
   display: "flex",
-  gap: 14,
+  gap: 12,
   alignItems: "flex-end",
   flexWrap: "wrap",
-  marginBottom: 18,
-  padding: 22,
+  marginBottom: 16,
+  padding: 20,
   background: "var(--surface)",
   border: "1px solid var(--border-strong)",
   borderRadius: "var(--radius-lg)",
 };
 
-export const infoLineStyle: CSSProperties = { fontSize: 15, color: "var(--text-muted)", marginBottom: 2 };
+export const infoLineStyle: CSSProperties = { fontSize: 14, color: "var(--text-muted)", marginBottom: 2 };

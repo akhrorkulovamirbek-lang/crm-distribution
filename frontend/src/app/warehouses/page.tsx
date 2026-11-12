@@ -178,23 +178,43 @@ export default function WarehousesPage() {
   return (
     <main>
       <AppHeader
-        title="Остатки на складах"
+        title="Склад"
+        actions={
+          canEdit && (
+            <>
+              {isRaw && can("warehouse.import") && (
+                <Link href="/import-export?type=production_use" className="btn">
+                  Отчёт смены из Excel
+                </Link>
+              )}
+              {isRaw && (
+                <button type="button" className="btn" onClick={() => openForm("writeoff")}>
+                  Списать в производство
+                </button>
+              )}
+              <button type="button" className="btn dark" onClick={() => openForm("receipt")}>
+                <Plus size={18} strokeWidth={2.2} aria-hidden />
+                {isRaw ? "Поступление сырья" : "Поступление"}
+              </button>
+            </>
+          )
+        }
         subtitle={stocks ? `${plural(warehouses.length, ["склад", "склада", "складов"])}` : undefined}
         hint={
           isRaw
             ? "Сырьё: клинкер, гипс, добавки, мешки. «Поступление сырья» — пришло на склад (если указать поставщика и сумму, вырастет наш долг ему). «Списать в производство» — израсходовано на выпуск цемента."
-            : "Готовая продукция. «Доступно» — то, что можно продать: всё, что на складе, минус уже обещанное по заказам."
+            : "Готовая продукция по складам. «Можно продать» — всё, что на складе, минус уже обещанное по заказам (резерв)."
         }
       />
 
-      <div className="tabs" role="tablist" style={{ marginTop: 0 }}>
+      <div className="toolbar" role="tablist" aria-label="Что показать">
         {(["FINISHED", "RAW"] as ProductKind[]).map((k) => (
           <button
             key={k}
             type="button"
             role="tab"
             aria-selected={tab === k}
-            className={tab === k ? "tab on" : "tab"}
+            className="chip"
             onClick={() => {
               setTab(k);
               setForm(null);
@@ -202,7 +222,7 @@ export default function WarehousesPage() {
               setSavedNote(null);
             }}
           >
-            {k === "FINISHED" ? "Готовая продукция" : "Сырьё"} <span className="small">{counts[k]}</span>
+            {k === "FINISHED" ? "Готовая продукция" : "Сырьё"} <span className="n">{counts[k]}</span>
           </button>
         ))}
       </div>
@@ -233,25 +253,9 @@ export default function WarehousesPage() {
         <span className="app-spacer" />
         <ExportButton type="stocks" label="Экспорт" filters={{ warehouseId: warehouseFilter || undefined }} requires={["warehouse.export", "warehouse.view"]} />
         {canEdit && (
-          <>
-            <button type="button" className="btn" onClick={() => openForm("warehouse")}>
-              Добавить склад
-            </button>
-            {isRaw && (
-              <button type="button" className="btn" onClick={() => openForm("writeoff")}>
-                Списать в производство
-              </button>
-            )}
-            {isRaw && can("warehouse.import") && (
-              <Link href="/import-export?type=production_use" className="btn">
-                Отчёт смены из Excel
-              </Link>
-            )}
-            <button type="button" className="btn pri" onClick={() => openForm("receipt")}>
-              <Plus size={18} aria-hidden />
-              {isRaw ? "Поступление сырья" : "Поступление"}
-            </button>
-          </>
+          <button type="button" className="btn" onClick={() => openForm("warehouse")}>
+            Добавить склад
+          </button>
         )}
       </div>
 
@@ -367,7 +371,7 @@ export default function WarehousesPage() {
             <th>Склад</th>
             <th className="num">На складе</th>
             {!isRaw && <th className="num">В резерве</th>}
-            {!isRaw && <th className="num">Доступно</th>}
+            {!isRaw && <th className="num">Можно продать</th>}
             <th>Состояние</th>
           </tr>
         </thead>

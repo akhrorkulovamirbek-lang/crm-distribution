@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import {
@@ -8,17 +8,20 @@ import {
   BarChart3,
   Bell,
   CircleCheck,
-  CreditCard,
-  Home,
-  Info,
+  ClipboardList,
+  Factory,
+  Gift,
+  LayoutGrid,
   LogOut,
   Moon,
   Package,
   Plus,
-  Settings,
-  ShoppingCart,
-  Scale,
+  Receipt,
+  SlidersHorizontal,
+  Tag,
+  Truck,
   Users,
+  Wallet,
   type LucideIcon,
 } from "lucide-react";
 import { useAuth } from "@/lib/auth-context";
@@ -39,116 +42,141 @@ interface Section {
   /** One page = a plain menu item. Several = the item opens the first one the user may see, and
    * the rest appear as tabs under the page title. */
   pages: Page[];
-  atBottom?: boolean;
   showsPendingApprovals?: boolean;
 }
 
-/** The design's eight-item menu. Everything §48 lists is still here — the narrower sections just
- * hold their sibling screens as tabs instead of each taking a line of the menu. Hiding a page is
- * only a convenience: its API checks the permission itself. */
-const SECTIONS: Section[] = [
-  { label: "Обзор", icon: Home, pages: [{ href: "/dashboard", label: "Обзор" }] },
-  { label: "Клиенты", icon: Users, pages: [{ href: "/clients", label: "Клиенты", anyOf: ["clients.view"] }] },
+interface Group {
+  /** Group heading in the menu; none for the top group (Обзор, Согласования). */
+  title?: string;
+  sections: Section[];
+}
+
+/** The menu by task, not by table: Продажи · Производство · Финансы. Hiding a page is only a
+ * convenience: its API checks the permission itself. */
+const GROUPS: Group[] = [
   {
-    label: "Заказы",
-    icon: ShoppingCart,
-    pages: [
-      { href: "/orders", label: "Заказы", anyOf: ["orders.view"] },
-      // prices are management's call, so they live next to orders rather than in Склад
-      { href: "/prices", label: "Цены", anyOf: ["products.price.edit"] },
-    ],
-  },
-  {
-    label: "Согласования",
-    icon: CircleCheck,
-    showsPendingApprovals: true,
-    pages: [{ href: "/approvals", label: "Согласования", anyOf: ["approvals.view"] }],
-  },
-  {
-    label: "Весовая",
-    icon: Scale,
-    pages: [{ href: "/weighing", label: "Весовая", anyOf: ["weighing.view"] }],
-  },
-  {
-    label: "Склад",
-    icon: Package,
-    pages: [
-      // остатки first: "сколько есть на складе?" is why most people open this section
-      { href: "/warehouses", label: "Остатки", anyOf: ["warehouse.view"] },
-      { href: "/products", label: "Товары", anyOf: ["products.view"] },
-    ],
-  },
-  {
-    label: "Долги и оплаты",
-    icon: CreditCard,
-    pages: [
-      { href: "/debts", label: "Задолженность", anyOf: ["finance.debt.view"] },
-      { href: "/payments", label: "Оплаты", anyOf: ["finance.debt.view"] },
-      { href: "/suppliers", label: "Поставщики", anyOf: ["suppliers.view"] },
-      { href: "/expenses", label: "Расходы", anyOf: ["suppliers.view"] },
-      { href: "/bonuses", label: "Бонусы", anyOf: ["bonuses.view"] },
-    ],
-  },
-  {
-    label: "Отчёты",
-    icon: BarChart3,
-    pages: [
+    sections: [
+      { label: "Обзор", icon: LayoutGrid, pages: [{ href: "/dashboard", label: "Обзор" }] },
       {
-        href: "/reports",
-        label: "Отчёты",
-        anyOf: ["orders.view", "finance.debt.view", "warehouse.view", "bonuses.view", "approvals.view"],
+        label: "Согласования",
+        icon: CircleCheck,
+        showsPendingApprovals: true,
+        pages: [{ href: "/approvals", label: "Согласования", anyOf: ["approvals.view"] }],
       },
     ],
   },
   {
-    label: "Настройки",
-    icon: Settings,
-    atBottom: true,
-    pages: [
-      { href: "/users", label: "Пользователи", anyOf: ["system.users"] },
-      { href: "/roles", label: "Роли и права", anyOf: ["system.roles"] },
+    title: "Продажи",
+    sections: [
+      { label: "Заказы", icon: ClipboardList, pages: [{ href: "/orders", label: "Заказы", anyOf: ["orders.view"] }] },
+      { label: "Клиенты", icon: Users, pages: [{ href: "/clients", label: "Клиенты", anyOf: ["clients.view"] }] },
+      { label: "Цены", icon: Tag, pages: [{ href: "/prices", label: "Цены", anyOf: ["products.price.edit"] }] },
+      { label: "Бонусы", icon: Gift, pages: [{ href: "/bonuses", label: "Бонусы", anyOf: ["bonuses.view"] }] },
+    ],
+  },
+  {
+    title: "Производство",
+    sections: [
+      { label: "Весовая", icon: Truck, pages: [{ href: "/weighing", label: "Весовая", anyOf: ["weighing.view"] }] },
       {
-        href: "/import-export",
-        label: "Импорт и экспорт",
-        anyOf: [
-          "clients.create",
-          "products.create",
-          "warehouse.import",
-          "finance.debt.adjust",
-          "finance.credit_limit.edit",
-          "bonuses.accrue",
-          "clients.export",
-          "orders.export",
-          "warehouse.export",
-          "products.view",
-          "finance.debt.view",
-          "bonuses.view",
-          "approvals.view",
-          "system.audit",
+        label: "Склад",
+        icon: Package,
+        pages: [
+          // остатки first: "сколько есть на складе?" is why most people open this section
+          { href: "/warehouses", label: "Остатки", anyOf: ["warehouse.view"] },
+          { href: "/products", label: "Товары", anyOf: ["products.view"] },
         ],
       },
-      { href: "/audit", label: "История действий", anyOf: ["system.audit"] },
+    ],
+  },
+  {
+    title: "Финансы",
+    sections: [
+      {
+        label: "Долги и оплаты",
+        icon: Wallet,
+        pages: [
+          { href: "/debts", label: "Задолженность", anyOf: ["finance.debt.view"] },
+          { href: "/payments", label: "Оплаты", anyOf: ["finance.debt.view"] },
+        ],
+      },
+      { label: "Поставщики", icon: Factory, pages: [{ href: "/suppliers", label: "Поставщики", anyOf: ["suppliers.view"] }] },
+      { label: "Расходы", icon: Receipt, pages: [{ href: "/expenses", label: "Расходы", anyOf: ["suppliers.view"] }] },
+      {
+        label: "Отчёты",
+        icon: BarChart3,
+        pages: [
+          {
+            href: "/reports",
+            label: "Отчёты",
+            anyOf: ["orders.view", "finance.debt.view", "warehouse.view", "bonuses.view", "approvals.view"],
+          },
+        ],
+      },
     ],
   },
 ];
 
+const SETTINGS: Section = {
+  label: "Настройки",
+  icon: SlidersHorizontal,
+  pages: [
+    { href: "/users", label: "Сотрудники", anyOf: ["system.users"] },
+    { href: "/roles", label: "Роли и права", anyOf: ["system.roles"] },
+    {
+      href: "/import-export",
+      label: "Импорт и экспорт",
+      anyOf: [
+        "clients.create",
+        "products.create",
+        "warehouse.import",
+        "finance.debt.adjust",
+        "finance.credit_limit.edit",
+        "bonuses.accrue",
+        "clients.export",
+        "orders.export",
+        "warehouse.export",
+        "products.view",
+        "finance.debt.view",
+        "bonuses.view",
+        "approvals.view",
+        "system.audit",
+      ],
+    },
+    { href: "/audit", label: "Журнал действий", anyOf: ["system.audit"] },
+  ],
+};
+
 const isUnder = (pathname: string, href: string) => pathname === href || pathname.startsWith(`${href}/`);
 
 export interface AppHeaderProps {
-  title: string;
+  title: ReactNode;
   /** One muted line under the title: counts, the date, who and where. */
   subtitle?: string;
-  /** The design's blue hint: one sentence on what this screen shows and what to press. */
+  /** One sentence under the title on what this screen is for and what to press. */
   hint?: string;
+  /** The page's own buttons, to the right of the title (the main one `btn dark`). */
+  actions?: ReactNode;
+  /** Something next to the title on the same line — a status chip on a card. */
+  titleAside?: ReactNode;
   /** A "← back to the list" link above the title, for cards and forms. */
   back?: { href: string; label: string };
   /** Bump to make the bell's unread count refetch (the notifications page does). */
   refreshKey?: number;
 }
 
-/** The app shell every signed-in page renders: sidebar, top bar (search, theme, notifications,
- * "Новый заказ"), then the page's own title, hint and section tabs. */
-export function AppHeader({ title, subtitle, hint, back, refreshKey = 0 }: AppHeaderProps) {
+const initials = (fullName: string) =>
+  fullName
+    .trim()
+    .split(/\s+/)
+    .slice(0, 2)
+    .map((part) => part[0]?.toUpperCase() ?? "")
+    .join("");
+
+/** The app shell every signed-in page renders: sidebar, top bar (search, «Новый заказ»,
+ * notifications, theme, the user), then the page's own title, its one-line purpose, its actions
+ * and section tabs. */
+export function AppHeader({ title, subtitle, hint, actions, titleAside, back, refreshKey = 0 }: AppHeaderProps) {
   const { user, accessToken, can, logout } = useAuth();
   const router = useRouter();
   const pathname = usePathname();
@@ -172,23 +200,29 @@ export function AppHeader({ title, subtitle, hint, back, refreshKey = 0 }: AppHe
       .catch(() => undefined);
   }, [accessToken, canSeeApprovals, pathname]);
 
-  const sections = SECTIONS.map((section) => ({
+  const visible = (section: Section): Section => ({
     ...section,
     pages: section.pages.filter((page) => !page.anyOf || page.anyOf.some(can)),
-  })).filter((section) => section.pages.length > 0);
+  });
+  const groups = GROUPS.map((group) => ({
+    ...group,
+    sections: group.sections.map(visible).filter((section) => section.pages.length > 0),
+  })).filter((group) => group.sections.length > 0);
+  const settings = visible(SETTINGS);
+  const allSections = [...groups.flatMap((g) => g.sections), settings];
 
-  const currentSection = sections.find((section) => section.pages.some((page) => isUnder(pathname, page.href)));
+  const currentSection = allSections.find((section) => section.pages.some((page) => isUnder(pathname, page.href)));
   const tabs = currentSection && currentSection.pages.length > 1 ? currentSection.pages : [];
 
-  const renderSection = (section: (typeof sections)[number]) => (
+  const renderSection = (section: Section) => (
     <Link
       key={section.label}
       href={section.pages[0].href}
       className="app-nav-link"
       aria-current={section === currentSection ? "page" : undefined}
     >
-      <section.icon size={19} strokeWidth={1.8} aria-hidden />
-      {section.label}
+      <section.icon size={20} strokeWidth={1.8} aria-hidden />
+      <span style={{ flex: 1 }}>{section.label}</span>
       {section.showsPendingApprovals && pendingApprovals > 0 && (
         <span className="app-nav-count" aria-label={`Ждут решения: ${pendingApprovals}`}>
           {pendingApprovals}
@@ -202,44 +236,54 @@ export function AppHeader({ title, subtitle, hint, back, refreshKey = 0 }: AppHe
       <aside className="app-sidebar">
         <div className="app-brand">
           <span className="app-logo" aria-hidden>
-            D
+            Ц
           </span>
-          <span>Distro CRM</span>
+          <span className="app-brand-name">
+            <b>Цемент ERP</b>
+          </span>
         </div>
         <nav className="app-nav" aria-label="Главное меню">
-          {sections.filter((s) => !s.atBottom).map(renderSection)}
+          {groups.map((group, index) => (
+            <div key={group.title ?? index} className="app-nav-group">
+              {group.title && <div className="app-nav-title">{group.title}</div>}
+              {group.sections.map(renderSection)}
+            </div>
+          ))}
           <div className="app-spacer" />
-          {sections.filter((s) => s.atBottom).map(renderSection)}
+          {settings.pages.length > 0 && renderSection(settings)}
         </nav>
       </aside>
 
       <header className="app-topbar">
         <GlobalSearch />
         <span className="app-spacer" />
-        <button type="button" className="btn ghost" onClick={toggleTheme}>
-          <Moon size={18} aria-hidden />
-          Тема
-        </button>
-        <Link href="/notifications" className="btn icon" aria-label={`Уведомления${unreadCount > 0 ? ` (${unreadCount})` : ""}`}>
-          <Bell size={18} aria-hidden />
-          {unreadCount > 0 && <span className="btn-dot">{unreadCount > 99 ? "99+" : unreadCount}</span>}
-        </Link>
         {can("orders.create") && (
           <Link href="/orders/new" className="btn pri">
-            <Plus size={18} aria-hidden />
+            <Plus size={18} strokeWidth={2.2} aria-hidden />
             Новый заказ
           </Link>
         )}
+        <Link href="/notifications" className="btn icon" aria-label={`Уведомления${unreadCount > 0 ? `: ${unreadCount} новых` : ""}`}>
+          <Bell size={20} strokeWidth={1.8} aria-hidden />
+          {unreadCount > 0 && <span className="btn-dot">{unreadCount > 99 ? "99+" : unreadCount}</span>}
+        </Link>
+        <button type="button" className="btn icon" onClick={toggleTheme} aria-label="Тёмная или светлая тема" title="Тема">
+          <Moon size={18} strokeWidth={1.8} aria-hidden />
+        </button>
         {user && (
-          <span className="app-avatar" title={`${user.fullName}${user.role ? ` — ${user.role.name}` : ""}`}>
-            {user.fullName.trim()[0]?.toUpperCase()}
+          <span className="app-user" title={`${user.fullName}${user.role ? ` — ${user.role.name}` : ""}`}>
+            <span className="app-avatar">{initials(user.fullName)}</span>
+            <span className="app-user-name">
+              <b>{user.fullName}</b>
+              {user.role && <span>{user.role.name}</span>}
+            </span>
           </span>
         )}
         <button
           type="button"
           className="btn ghost icon"
           onClick={() => logout().then(() => router.replace("/login"))}
-          aria-label="Выйти"
+          aria-label="Выйти из системы"
           title="Выйти"
         >
           <LogOut size={18} aria-hidden />
@@ -248,22 +292,27 @@ export function AppHeader({ title, subtitle, hint, back, refreshKey = 0 }: AppHe
 
       {back && (
         <Link href={back.href} className="app-back">
-          <ArrowLeft size={16} aria-hidden />
+          <ArrowLeft size={14} aria-hidden />
           {back.label}
         </Link>
       )}
-      <h1>{title}</h1>
-      {subtitle && <p className="app-subtitle">{subtitle}</p>}
-      {hint ? (
-        <div className="hint">
-          <Info size={18} aria-hidden />
-          <span>{hint}</span>
+      <div className="page-head">
+        <div className="page-head-text">
+          {titleAside ? (
+            <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: 12 }}>
+              <h1>{title}</h1>
+              {titleAside}
+            </div>
+          ) : (
+            <h1>{title}</h1>
+          )}
+          {subtitle && <p className="app-subtitle">{subtitle}</p>}
+          {hint && <p className="hint">{hint}</p>}
         </div>
-      ) : (
-        <div style={{ height: tabs.length > 0 ? 0 : 22 }} />
-      )}
+        {actions && <div className="page-head-actions">{actions}</div>}
+      </div>
       {tabs.length > 0 && (
-        <nav className="tabs" aria-label={currentSection?.label} style={hint ? { marginTop: 0 } : undefined}>
+        <nav className="tabs" aria-label={currentSection?.label}>
           {tabs.map((page) => (
             <Link key={page.href} href={page.href} className="tab" aria-current={isUnder(pathname, page.href) ? "page" : undefined}>
               {page.label}

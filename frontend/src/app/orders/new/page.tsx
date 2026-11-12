@@ -46,17 +46,29 @@ export default function NewOrderPage() {
   const [legalEntityId, setLegalEntityId] = useState("");
   const [outletId, setOutletId] = useState("");
   const [warehouseId, setWarehouseId] = useState("");
-  const [stocks, setStocks] = useState<{ warehouseId: string; rows: StockRecord[] } | null>(null);
+  const [stocks, setStocks] = useState<{
+    warehouseId: string;
+    rows: StockRecord[];
+  } | null>(null);
   const [items, setItems] = useState<DraftItem[]>([{ productId: "", quantity: "", price: "" }]);
   const [comment, setComment] = useState("");
   const [vehicleNumber, setVehicleNumber] = useState("");
   const [packaging, setPackaging] = useState<OrderPackaging | "">("");
-  const [knownVehicles, setKnownVehicles] = useState<{ clientId: string; numbers: string[] } | null>(null);
+  const [knownVehicles, setKnownVehicles] = useState<{
+    clientId: string;
+    numbers: string[];
+  } | null>(null);
 
   // kept with the request it answers, so a late reply can't show figures for an older draft
-  const [preview, setPreview] = useState<{ key: string; data: CreditPreview } | null>(null);
+  const [preview, setPreview] = useState<{
+    key: string;
+    data: CreditPreview;
+  } | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [savedDraft, setSavedDraft] = useState<{ id: string; orderNumber: string } | null>(null);
+  const [savedDraft, setSavedDraft] = useState<{
+    id: string;
+    orderNumber: string;
+  } | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
 
   useEffect(() => {
@@ -70,9 +82,16 @@ export default function NewOrderPage() {
       .listClients(accessToken, { status: "ACTIVE" })
       .then((list) => setClients(list.filter((c) => !c.dealerId)))
       .catch(() => undefined);
-    api.listWarehouses(accessToken).then(setWarehouses).catch(() => undefined);
-    api.listProducts(accessToken, { status: "ACTIVE", kind: "FINISHED" }).then(setProducts).catch(() => undefined);
+    api
+      .listWarehouses(accessToken)
+      .then(setWarehouses)
+      .catch(() => undefined);
+    api
+      .listProducts(accessToken, { status: "ACTIVE", kind: "FINISHED" })
+      .then(setProducts)
+      .catch(() => undefined);
   }, [accessToken]);
+
 
   // the chosen client's legal entities and outlets
   useEffect(() => {
@@ -132,7 +151,10 @@ export default function NewOrderPage() {
     const [previewLegalEntityId, itemsJson] = [previewKey.slice(0, previewKey.indexOf("|")), previewKey.slice(previewKey.indexOf("|") + 1)];
     const timer = setTimeout(() => {
       api
-        .previewCredit(accessToken, { legalEntityId: previewLegalEntityId, items: JSON.parse(itemsJson) })
+        .previewCredit(accessToken, {
+          legalEntityId: previewLegalEntityId,
+          items: JSON.parse(itemsJson),
+        })
         .then((data) => setPreview({ key: previewKey, data }))
         .catch(() => undefined);
     }, PREVIEW_DEBOUNCE_MS);
@@ -161,8 +183,7 @@ export default function NewOrderPage() {
 
   const legalEntities = client?.id === clientId ? (client.legalEntities ?? []) : [];
   const productById = new Map(products.map((p) => [p.id, p]));
-  const availableByProduct =
-    stocks?.warehouseId === warehouseId ? new Map(stocks.rows.map((s) => [s.productId, Number(s.quantityAvailable)])) : null;
+  const availableByProduct = stocks?.warehouseId === warehouseId ? new Map(stocks.rows.map((s) => [s.productId, Number(s.quantityAvailable)])) : null;
 
   const rows = items.map((item) => {
     const product = productById.get(item.productId);
@@ -170,7 +191,16 @@ export default function NewOrderPage() {
     const listPrice = product?.prices[0] ? Number(product.prices[0].price) : null;
     const price = Number(item.price) > 0 ? Number(item.price) : listPrice;
     const available = product && availableByProduct ? (availableByProduct.get(product.id) ?? 0) : null;
-    return { item, product, quantity, price, listPrice, available, sum: price !== null ? price * quantity : null, short: available !== null && quantity > available };
+    return {
+      item,
+      product,
+      quantity,
+      price,
+      listPrice,
+      available,
+      sum: price !== null ? price * quantity : null,
+      short: available !== null && quantity > available,
+    };
   });
   const anyShort = rows.some((row) => row.short);
   const orderTotal = rows.reduce((sum, row) => sum + (row.sum ?? 0), 0);
@@ -218,218 +248,240 @@ export default function NewOrderPage() {
         title="Новый заказ"
         back={{ href: "/orders", label: "К заказам" }}
         subtitle={`Менеджер ${user.fullName}`}
-        hint="Заполняйте шаги сверху вниз. Справа система сама считает, хватает ли клиенту лимита. Если не хватает, заказ уйдёт на согласование."
+        hint="Заполните три шага сверху вниз. Справа система сама считает сумму и хватает ли клиенту лимита — если нет, заказ уйдёт на согласование."
       />
 
-      <div className="steps">
-        <span className={step1Done ? "step done" : "step on"}>
-          <b>{step1Done ? "✓" : "1"}</b>Клиент и юрлицо
-        </span>
-        <span className={step2Done ? "step done" : step1Done ? "step on" : "step"}>
-          <b>{step2Done ? "✓" : "2"}</b>Склад и товары
-        </span>
-        <span className={step2Done ? "step on" : "step"}>
-          <b>3</b>Проверка
-        </span>
-      </div>
-
       <div className="split">
-        <div>
-          <div className="grid3" style={{ marginBottom: 30 }}>
-            <label className="field">
-              <span className="lbl">Клиент</span>
-              <select className="input" value={clientId} onChange={(e) => changeClient(e.target.value)}>
-                <option value="" disabled>
-                  Выберите клиента
-                </option>
-                {clients.map((c) => (
-                  <option key={c.id} value={c.id}>
-                    {c.name}
+        <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
+          <section className="card">
+            <SectionHead n={1} done={step1Done} title="Клиент" />
+            <div className="grid3">
+              <label className="field">
+                <span className="lbl">Клиент</span>
+                <select className="input" value={clientId} onChange={(e) => changeClient(e.target.value)}>
+                  <option value="" disabled>
+                    Выберите клиента
                   </option>
-                ))}
-              </select>
-            </label>
-            <label className="field">
-              <span className="lbl">Юридическое лицо</span>
-              <select className="input" value={legalEntityId} onChange={(e) => setLegalEntityId(e.target.value)} disabled={!clientId}>
-                <option value="" disabled>
-                  {clientId && client && legalEntities.length === 0 ? "У клиента нет юрлиц" : "Выберите юрлицо"}
-                </option>
-                {legalEntities.map((le) => (
-                  <option key={le.id} value={le.id}>
-                    {le.name}
+                  {clients.map((c) => (
+                    <option key={c.id} value={c.id}>
+                      {c.name}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <label className="field">
+                <span className="lbl">Юридическое лицо</span>
+                <select className="input" value={legalEntityId} onChange={(e) => setLegalEntityId(e.target.value)} disabled={!clientId}>
+                  <option value="" disabled>
+                    {clientId && client && legalEntities.length === 0 ? "У клиента нет юрлиц" : "Выберите юрлицо"}
                   </option>
-                ))}
-              </select>
-            </label>
-            <label className="field">
-              <span className="lbl">Торговая точка (необязательно)</span>
-              <select className="input" value={outletId} onChange={(e) => setOutletId(e.target.value)} disabled={outlets.length === 0}>
-                <option value="">{outlets.length === 0 ? "Точек нет" : "Не выбрана"}</option>
-                {outlets.map((o) => (
-                  <option key={o.id} value={o.id}>
-                    {o.name}
-                  </option>
-                ))}
-              </select>
-            </label>
-          </div>
-          {clientId && client && legalEntities.length === 0 && (
-            <p className="small neg" style={{ margin: "-18px 0 24px" }}>
-              Заказ оформляется на юрлицо. Сначала добавьте его в <Link href={`/clients/${clientId}`}>карточке клиента</Link>.
-            </p>
-          )}
+                  {legalEntities.map((le) => (
+                    <option key={le.id} value={le.id}>
+                      {le.name}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <label className="field">
+                <span className="lbl">Торговая точка (необязательно)</span>
+                <select className="input" value={outletId} onChange={(e) => setOutletId(e.target.value)} disabled={outlets.length === 0}>
+                  <option value="">{outlets.length === 0 ? "Точек нет" : "Не выбрана"}</option>
+                  {outlets.map((o) => (
+                    <option key={o.id} value={o.id}>
+                      {o.name}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            </div>
+            {clientId && client && legalEntities.length === 0 && (
+              <p className="small neg" style={{ marginTop: 12 }}>
+                Заказ оформляется на юрлицо. Сначала добавьте его в <Link href={`/clients/${clientId}`}>карточке клиента</Link>.
+              </p>
+            )}
+            {clientId && (
+              <p className="small" style={{ marginTop: 12 }}>
+                <Link href={`/clients/${clientId}`}>Карточка клиента →</Link>
+              </p>
+            )}
+          </section>
 
-          <div style={{ maxWidth: 360, marginBottom: 30 }}>
-            <label className="field">
-              <span className="lbl">Склад отгрузки</span>
-              <select className="input" value={warehouseId} onChange={(e) => setWarehouseId(e.target.value)}>
-                <option value="" disabled>
-                  Выберите склад
-                </option>
-                {warehouses.map((w) => (
-                  <option key={w.id} value={w.id}>
-                    {w.name}
+          <section className="card">
+            <SectionHead n={2} done={step2Done} title="Что отгружаем" />
+            <div style={{ maxWidth: 360, marginBottom: 16 }}>
+              <label className="field">
+                <span className="lbl">Склад отгрузки</span>
+                <select className="input" value={warehouseId} onChange={(e) => setWarehouseId(e.target.value)}>
+                  <option value="" disabled>
+                    Выберите склад
                   </option>
-                ))}
-              </select>
-            </label>
-          </div>
+                  {warehouses.map((w) => (
+                    <option key={w.id} value={w.id}>
+                      {w.name}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            </div>
 
-          <h2 style={{ marginBottom: 14 }}>Товары</h2>
-          <table className="tight">
-            <thead>
-              <tr>
-                <th>Товар</th>
-                <th>На складе</th>
-                <th className="num">Количество</th>
-                <th className="num">Цена</th>
-                <th className="num">Сумма</th>
-                <th />
-              </tr>
-            </thead>
-            <tbody>
-              {rows.map((row, index) => (
-                <tr key={index}>
-                  <td style={{ minWidth: 190 }}>
-                    <select
-                      className="input"
-                      value={row.item.productId}
-                      onChange={(e) => updateItem(index, { productId: e.target.value, price: "" })}
-                      aria-label={`Товар, строка ${index + 1}`}
-                    >
-                      <option value="" disabled>
-                        Выберите товар
-                      </option>
-                      {products.map((p) => (
-                        <option key={p.id} value={p.id}>
-                          {p.name} ({p.sku})
-                        </option>
-                      ))}
-                    </select>
-                  </td>
-                  <td>
-                    {row.product && row.available !== null ? (
-                      <span className={row.short || row.available === 0 ? "stock-low" : "stock-ok"}>
-                        {formatQuantity(row.available)} {row.product.unit}
-                      </span>
-                    ) : (
-                      <span className="small">{warehouseId ? "—" : "выберите склад"}</span>
-                    )}
-                  </td>
-                  <td className="num">
-                    <input
-                      className="input"
-                      type="number"
-                      min="0"
-                      step="0.001"
-                      value={row.item.quantity}
-                      onChange={(e) => updateItem(index, { quantity: e.target.value })}
-                      aria-label={`Количество, строка ${index + 1}`}
-                      style={{ width: 104, textAlign: "right" }}
-                    />
-                  </td>
-                  <td className="num">
-                    {row.product ? (
-                      <>
+            <div style={{ overflowX: "auto" }}>
+              <table className="tight">
+                <thead>
+                  <tr>
+                    <th>Товар</th>
+                    <th>На складе</th>
+                    <th className="num">Количество</th>
+                    <th className="num">Цена</th>
+                    <th className="num">Сумма</th>
+                    <th />
+                  </tr>
+                </thead>
+                <tbody>
+                  {rows.map((row, index) => (
+                    <tr key={index}>
+                      <td style={{ minWidth: 190 }}>
+                        <select
+                          className="input"
+                          value={row.item.productId}
+                          onChange={(e) =>
+                            updateItem(index, {
+                              productId: e.target.value,
+                              price: "",
+                            })
+                          }
+                          aria-label={`Товар, строка ${index + 1}`}
+                        >
+                          <option value="" disabled>
+                            Выберите товар
+                          </option>
+                          {products.map((p) => (
+                            <option key={p.id} value={p.id}>
+                              {p.name} ({p.sku})
+                            </option>
+                          ))}
+                        </select>
+                      </td>
+                      <td>
+                        {row.product && row.available !== null ? (
+                          <span className={row.short || row.available === 0 ? "stock-low" : "stock-ok"}>
+                            {formatQuantity(row.available)} {row.product.unit}
+                          </span>
+                        ) : (
+                          <span className="small">{warehouseId ? "—" : "выберите склад"}</span>
+                        )}
+                      </td>
+                      <td className="num">
                         <input
                           className="input"
                           type="number"
                           min="0"
-                          step="0.01"
-                          value={row.item.price}
-                          placeholder={row.listPrice !== null ? String(row.listPrice) : "цена"}
-                          onChange={(e) => updateItem(index, { price: e.target.value })}
-                          aria-label={`Цена, строка ${index + 1}`}
-                          style={{ width: 120, textAlign: "right" }}
+                          step="0.001"
+                          value={row.item.quantity}
+                          onChange={(e) => updateItem(index, { quantity: e.target.value })}
+                          aria-label={`Количество, строка ${index + 1}`}
+                          style={{ width: 104, textAlign: "right" }}
                         />
-                        {row.listPrice !== null && row.price !== row.listPrice && (
-                          <div className="small">по прайсу {formatMoney(row.listPrice)}</div>
+                      </td>
+                      <td className="num">
+                        {row.product ? (
+                          <>
+                            <input
+                              className="input"
+                              type="number"
+                              min="0"
+                              step="0.01"
+                              value={row.item.price}
+                              placeholder={row.listPrice !== null ? String(row.listPrice) : "цена"}
+                              onChange={(e) => updateItem(index, { price: e.target.value })}
+                              aria-label={`Цена, строка ${index + 1}`}
+                              style={{ width: 120, textAlign: "right" }}
+                            />
+                            {row.listPrice !== null && row.price !== row.listPrice && (
+                              <div className="small">
+                                по прайсу {formatMoney(row.listPrice)}
+                              </div>
+                            )}
+                          </>
+                        ) : (
+                          "—"
                         )}
-                      </>
-                    ) : (
-                      "—"
-                    )}
-                  </td>
-                  <td className="num">{row.sum ? formatMoney(row.sum) : "—"}</td>
-                  <td>
-                    {items.length > 1 && (
-                      <button type="button" className="btn ghost sm" onClick={() => setItems((prev) => prev.filter((_, i) => i !== index))}>
-                        Убрать
+                      </td>
+                      <td className="num">{row.sum ? formatMoney(row.sum) : "—"}</td>
+                      <td>
+                        {items.length > 1 && (
+                          <button type="button" className="btn ghost sm" onClick={() => setItems((prev) => prev.filter((_, i) => i !== index))}>
+                            Убрать
+                          </button>
+                        )}
+                      </td>
+                    </tr>
+                  ))}
+                  <tr>
+                    <td colSpan={6}>
+                      <button type="button" className="btn ghost" onClick={() => setItems((prev) => [...prev, { productId: "", quantity: "", price: "" }])}>
+                        + Добавить товар
                       </button>
-                    )}
-                  </td>
-                </tr>
-              ))}
-              <tr>
-                <td colSpan={6}>
-                  <button type="button" className="btn ghost" onClick={() => setItems((prev) => [...prev, { productId: "", quantity: "", price: "" }])}>
-                    + Добавить товар
-                  </button>
-                </td>
-              </tr>
-            </tbody>
-          </table>
-          {rows
-            .filter((row) => row.short && row.product)
-            .map((row) => (
-              <p key={row.product!.id} className="small neg" style={{ marginTop: 8 }}>
-                «{row.product!.name}»: на складе доступно только {formatQuantity(row.available ?? 0)} {row.product!.unit}. Уменьшите количество — заказать
-                больше, чем есть, нельзя.
-              </p>
-            ))}
-
-          <div className="field" style={{ marginTop: 30 }}>
-            <span className="lbl">Как грузить</span>
-            <div style={{ display: "flex", gap: 8 }}>
-              {(Object.keys(PACKAGING_LABELS) as OrderPackaging[]).map((value) => (
-                <button key={value} type="button" className="chip" aria-pressed={packaging === value} onClick={() => setPackaging(packaging === value ? "" : value)}>
-                  {PACKAGING_LABELS[value]}
-                </button>
-              ))}
+                    </td>
+                  </tr>
+                </tbody>
+              </table>
             </div>
-          </div>
-
-          <label className="field" style={{ marginTop: 18, maxWidth: 520 }}>
-            <span className="lbl">Машина, которая приедет за товаром</span>
-            <input className="input" list="client-vehicles" value={vehicleNumber} onChange={(e) => setVehicleNumber(e.target.value)} maxLength={64} placeholder="Гос. номер, например 01 A 123 BC" />
-            <datalist id="client-vehicles">
-              {(knownVehicles?.clientId === clientId ? knownVehicles.numbers : []).map((number) => (
-                <option key={number} value={number} />
+            {rows
+              .filter((row) => row.short && row.product)
+              .map((row) => (
+                <p key={row.product!.id} className="small neg" style={{ marginTop: 8 }}>
+                  «{row.product!.name}»: на складе доступно только {formatQuantity(row.available ?? 0)} {row.product!.unit}. Уменьшите количество — заказать больше, чем есть,
+                  нельзя.
+                </p>
               ))}
-            </datalist>
-            <span className="small">Оператор весов увидит этот номер и не будет вводить его сам. Можно указать позже в карточке заказа.</span>
-          </label>
 
-          <label className="field" style={{ marginTop: 18, maxWidth: 520 }}>
-            <span className="lbl">Комментарий (необязательно)</span>
-            <input className="input" value={comment} onChange={(e) => setComment(e.target.value)} placeholder="Доставка до 12 октября" />
-          </label>
+            <div className="field" style={{ marginTop: 16 }}>
+              <span className="lbl">Упаковка — как грузить</span>
+              <div style={{ display: "flex", gap: 8 }}>
+                {(Object.keys(PACKAGING_LABELS) as OrderPackaging[]).map((value) => (
+                  <button key={value} type="button" className="chip" aria-pressed={packaging === value} onClick={() => setPackaging(packaging === value ? "" : value)}>
+                    {PACKAGING_LABELS[value]}
+                  </button>
+                ))}
+              </div>
+            </div>
+          </section>
+
+          <section className="card">
+            <SectionHead n={3} done={false} title="Отгрузка" />
+            <label className="field" style={{ maxWidth: 520 }}>
+              <span className="lbl">Госномер машины</span>
+              <input
+                className="input"
+                list="client-vehicles"
+                value={vehicleNumber}
+                onChange={(e) => setVehicleNumber(e.target.value)}
+                maxLength={64}
+                placeholder="Гос. номер, например 01 A 123 BC"
+              />
+              <datalist id="client-vehicles">
+                {(knownVehicles?.clientId === clientId ? knownVehicles.numbers : []).map((number) => (
+                  <option key={number} value={number} />
+                ))}
+              </datalist>
+              <span className="small">Оператор весов увидит этот номер и не будет вводить его сам. Можно указать позже в карточке заказа.</span>
+            </label>
+
+            <label className="field" style={{ marginTop: 16, maxWidth: 520 }}>
+              <span className="lbl">Комментарий (необязательно)</span>
+              <input className="input" value={comment} onChange={(e) => setComment(e.target.value)} placeholder="Доставка до 12 октября" />
+            </label>
+          </section>
         </div>
 
-        <aside>
-          <h2 style={{ marginBottom: 14 }}>Хватит ли лимита?</h2>
+        <aside
+          style={{
+            position: "sticky",
+            top: "calc(var(--topbar-height) + 16px)",
+          }}
+        >
           <div className="calc">
+            <h2 style={{ marginBottom: 10 }}>Итог</h2>
             {!legalEntityId && <p className="small">Выберите клиента и юрлицо — здесь появится расчёт.</p>}
             {legalEntityId && finance && (
               <>
@@ -452,7 +504,9 @@ export default function NewOrderPage() {
                     <div className="meter" style={{ margin: "6px 0 4px" }}>
                       <i
                         className={finance.debt + finance.reserved > finance.limit ? "over" : undefined}
-                        style={{ width: `${Math.min(((finance.debt + finance.reserved) / finance.limit) * 100, 100)}%` }}
+                        style={{
+                          width: `${Math.min(((finance.debt + finance.reserved) / finance.limit) * 100, 100)}%`,
+                        }}
                       />
                     </div>
                     <div className="calc-line">
@@ -461,7 +515,9 @@ export default function NewOrderPage() {
                     </div>
                   </>
                 ) : (
-                  <p className="small" style={{ padding: "8px 0" }}>Лимит для этого юрлица не установлен — согласование не потребуется.</p>
+                  <p className="small" style={{ padding: "8px 0" }}>
+                    Лимит для этого юрлица не установлен — согласование не потребуется.
+                  </p>
                 )}
               </>
             )}
@@ -506,7 +562,11 @@ export default function NewOrderPage() {
             Сохранить черновик
           </button>
 
-          {error && <p className="small neg" style={{ marginTop: 12 }}>{error}</p>}
+          {error && (
+            <p className="small neg" style={{ marginTop: 12 }}>
+              {error}
+            </p>
+          )}
           {savedDraft && (
             <Link href={`/orders/${savedDraft.id}`} className="btn wide" style={{ marginTop: 10 }}>
               Открыть заказ {savedDraft.orderNumber}
@@ -520,5 +580,24 @@ export default function NewOrderPage() {
         </aside>
       </div>
     </main>
+  );
+}
+
+/** A numbered form step: «1 Клиент», «2 Что отгружаем», «3 Отгрузка». */
+function SectionHead({ n, done, title }: { n: number; done: boolean; title: string }) {
+  return (
+    <div
+      style={{
+        display: "flex",
+        alignItems: "center",
+        gap: 10,
+        marginBottom: 16,
+      }}
+    >
+      <span className={done ? "sec-num done" : "sec-num"} aria-hidden>
+        {done ? "✓" : n}
+      </span>
+      <h2>{title}</h2>
+    </div>
   );
 }

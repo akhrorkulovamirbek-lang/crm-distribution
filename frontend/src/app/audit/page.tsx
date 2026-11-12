@@ -83,8 +83,8 @@ export default function AuditPage() {
   }
 
   return (
-    <main style={{ padding: 32, maxWidth: 1080, margin: "0 auto" }}>
-      <AppHeader title="История действий" />
+    <main>
+      <AppHeader title="Настройки" hint="Журнал действий: кто, когда и что изменил в системе." />
 
       <div style={{ display: "flex", gap: 16, alignItems: "flex-end", marginBottom: 16, flexWrap: "wrap" }}>
         <label style={labelStyle}>

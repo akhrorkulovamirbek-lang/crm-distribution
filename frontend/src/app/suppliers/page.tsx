@@ -93,16 +93,15 @@ export default function SuppliersPage() {
       <AppHeader
         title="Поставщики"
         subtitle={`Мы должны: ${formatMoney(weOwe)} · наши предоплаты: ${formatMoney(prepaid)}`}
-        hint="Пришло сырьё — нажмите «Приход сырья»: наш долг поставщику вырастет. Заплатили — «Оплата»: долг уменьшится. Рассчитались цементом — «Оплата цементом»: цемент спишется со склада, долг уменьшится. Если заплатили больше, чем получили, это предоплата."
+        hint="Пришло сырьё — «Приход сырья»: наш долг поставщику вырастет. Заплатили — «Оплата»: долг уменьшится. Рассчитались цементом — «Оплата цементом»: цемент спишется со склада, долг уменьшится. Заплатили больше, чем получили, — это предоплата."
+        actions={
+          canEdit && (
+            <button className="btn dark" onClick={() => setShowCreate((v) => !v)}>
+              Добавить поставщика
+            </button>
+          )
+        }
       />
-
-      {canEdit && (
-        <div className="toolbar">
-          <button className="btn pri" onClick={() => setShowCreate((v) => !v)}>
-            Добавить поставщика
-          </button>
-        </div>
-      )}
 
       {showCreate && (
         <form onSubmit={create} className="card" style={{ display: "flex", gap: 14, alignItems: "flex-end", flexWrap: "wrap", marginBottom: 20 }}>

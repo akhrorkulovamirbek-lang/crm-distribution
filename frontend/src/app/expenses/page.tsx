@@ -83,15 +83,17 @@ export default function ExpensesPage() {
       <AppHeader
         title="Расходы"
         subtitle={`Наличными ${formatMoney(cash)} · перечислением ${formatMoney(transfer)} · всего ${formatMoney(cash + transfer)}`}
-        hint="Сюда — всё, кроме оплаты сырья: зарплата, топливо, ремонт, налоги. Оплаты поставщикам вносятся на странице «Поставщики». На «Обзоре» они складываются в общий расход."
+        hint="Всё, кроме оплаты сырья: зарплата, топливо, ремонт, налоги. Оплаты поставщикам вносятся в «Поставщиках». На «Обзоре» всё складывается в общий расход."
+        actions={
+          canEdit && (
+            <button className="btn dark" onClick={() => setShowForm((v) => !v)}>
+              Добавить расход
+            </button>
+          )
+        }
       />
 
       <div className="toolbar">
-        {canEdit && (
-          <button className="btn pri" onClick={() => setShowForm((v) => !v)}>
-            Добавить расход
-          </button>
-        )}
         <label className="small" style={{ display: "flex", gap: 6, alignItems: "center" }}>
           С
           <input className="input" type="date" value={period.from} onChange={(e) => setPeriod({ ...period, from: e.target.value })} style={{ width: 160 }} />

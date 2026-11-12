@@ -1,18 +1,18 @@
 import type { Metadata } from "next";
-import { Source_Sans_3 } from "next/font/google";
+import { Inter } from "next/font/google";
 import { AuthProvider } from "@/lib/auth-context";
 import "./globals.css";
 
-// The design's typeface: a readable sans with a full Cyrillic set.
-const uiFont = Source_Sans_3({
+// The design's typeface: Inter, with its Cyrillic set.
+const uiFont = Inter({
   variable: "--font-ui",
   subsets: ["latin", "cyrillic"],
-  weight: ["400", "600", "700"],
+  weight: ["400", "500", "600", "700"],
   display: "swap",
 });
 
 export const metadata: Metadata = {
-  title: "Distro CRM",
+  title: "Цемент ERP",
   description: "CRM-система для управления дистрибуцией",
 };
 

@@ -265,8 +265,8 @@ export default function ImportExportPage() {
   const exportLabel = (type: string) => exportTypes.find((t) => t.type === type)?.label ?? type;
 
   return (
-    <main style={{ padding: 32, maxWidth: 1080, margin: "0 auto" }}>
-      <AppHeader title="Импорт / Экспорт" />
+    <main>
+      <AppHeader title="Настройки" hint="1. Скачайте шаблон. 2. Заполните его. 3. Загрузите файл — система покажет ошибки до сохранения." />
 
       <section style={sectionStyle}>
         <h2 style={{ fontSize: 18, marginBottom: 12 }}>Импорт из Excel или CSV</h2>

@@ -75,8 +75,8 @@ export default function NotificationsPage() {
   const visible = onlyUnread ? notifications.filter((n) => !n.isRead) : notifications;
 
   return (
-    <main style={{ padding: 32, maxWidth: 960, margin: "0 auto" }}>
-      <AppHeader title="Уведомления" refreshKey={headerRefreshKey} />
+    <main>
+      <AppHeader title="Уведомления и Telegram" hint="Что произошло по вашим клиентам и заказам. Подключите Telegram, чтобы получать то же самое в мессенджер." refreshKey={headerRefreshKey} />
 
       <TelegramSettings />
 

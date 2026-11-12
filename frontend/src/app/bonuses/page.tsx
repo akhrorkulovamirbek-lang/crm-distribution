@@ -51,14 +51,16 @@ export default function BonusesPage() {
   }
 
   return (
-    <main style={{ padding: 32, maxWidth: 960, margin: "0 auto" }}>
-      <AppHeader title="Бонусы" />
-
-      <div style={{ display: "flex", justifyContent: "flex-end", marginBottom: 16 }}>
-        <button onClick={() => setShowClientPicker((v) => !v)} style={primaryButtonStyle}>
-          + Бонусная операция
-        </button>
-      </div>
+    <main>
+      <AppHeader
+        title="Бонусы"
+        hint="Бонусы клиентов: сколько начислено и списано. Откройте клиента, чтобы увидеть историю, или проведите операцию."
+        actions={
+          <button onClick={() => setShowClientPicker((v) => !v)} className="btn dark">
+            + Бонусная операция
+          </button>
+        }
+      />
 
       {showClientPicker && (
         <form onSubmit={openPickedClient} style={formRowStyle}>

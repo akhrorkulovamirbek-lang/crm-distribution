@@ -173,14 +173,16 @@ export default function UsersPage() {
   );
 
   return (
-    <main style={{ padding: 32, maxWidth: 1080, margin: "0 auto" }}>
-      <AppHeader title="Пользователи" />
-
-      <div style={{ display: "flex", justifyContent: "flex-end", marginBottom: 16 }}>
-        <button onClick={() => setShowCreateForm((v) => !v)} style={primaryButtonStyle}>
-          + Добавить пользователя
-        </button>
-      </div>
+    <main>
+      <AppHeader
+        title="Настройки"
+        hint="Сотрудники и их права, загрузка данных из Excel и журнал действий."
+        actions={
+          <button onClick={() => setShowCreateForm((v) => !v)} className="btn dark">
+            + Добавить пользователя
+          </button>
+        }
+      />
 
       {showCreateForm && (
         <form onSubmit={handleCreate} style={formRowStyle}>

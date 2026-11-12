@@ -16,6 +16,19 @@ export function GlobalSearch() {
   const { accessToken } = useAuth();
   const router = useRouter();
   const boxRef = useRef<HTMLDivElement>(null);
+  const inputRef = useRef<HTMLInputElement>(null);
+
+  // Ctrl+K (⌘K on a Mac) jumps to the search from anywhere
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
+        e.preventDefault();
+        inputRef.current?.focus();
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
   const [query, setQuery] = useState("");
   // kept with the query it answers, so a slow reply to an older query is never shown for a newer one
   const [found, setFound] = useState<{ query: string; results: SearchResults } | null>(null);
@@ -72,6 +85,7 @@ export function GlobalSearch() {
         type="search"
         value={query}
         placeholder="Найти клиента, заказ или товар"
+        ref={inputRef}
         aria-label="Поиск по клиентам, заказам и товарам"
         onChange={(e) => {
           setQuery(e.target.value);
@@ -83,6 +97,7 @@ export function GlobalSearch() {
           if (e.key === "Enter" && items[0]) go(items[0].href);
         }}
       />
+      <kbd aria-hidden>Ctrl K</kbd>
       {isOpen && trimmed.length >= MIN_LENGTH && results && (
         <div className="app-search-results">
           {items.length === 0 && <p className="small" style={{ padding: "8px 10px" }}>Ничего не найдено</p>}

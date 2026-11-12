@@ -140,7 +140,7 @@ function ReportsContent() {
 
   return (
     <main>
-      <AppHeader title="Отчёты" subtitle={report?.title} />
+      <AppHeader title="Отчёты" hint="Выберите отчёт и период — таблица построится сразу. Её можно скачать в Excel или распечатать." />
 
       <section className="card" style={{ marginBottom: 20 }}>
         <div style={{ display: "flex", gap: 14, alignItems: "flex-end", flexWrap: "wrap" }}>

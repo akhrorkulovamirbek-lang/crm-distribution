@@ -3,13 +3,13 @@
 import { useCallback, useEffect, useState, type FormEvent } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { Plus } from "lucide-react";
+import { Plus, Upload } from "lucide-react";
 import { useAuth } from "@/lib/auth-context";
 import { api, ApiError, type ClientOverview, type ClientOverviewRow, type ClientState, type Region, CLIENT_TYPE_LABELS, type ClientType } from "@/lib/api-client";
 import { AppHeader } from "@/components/app-header";
 import { ExportButton } from "@/components/export-button";
 import { StatusBadge, type BadgeTone } from "@/components/status-badge";
-import { formatMoney, formatQuantity, plural } from "@/lib/format";
+import { formatCompact, formatMoney, formatQuantity, plural } from "@/lib/format";
 import { ColumnFilterHeader, isFilterActive, type ColumnFilterSpec, type ColumnFilterValue } from "@/components/column-filter";
 
 const PAGE_SIZE = 50;
@@ -20,7 +20,10 @@ const INACTIVE_LABELS: Record<string, string> = {
   ARCHIVED: "В архиве",
 };
 
-function stateBadge(row: ClientOverviewRow): { tone: BadgeTone; label: string } {
+function stateBadge(row: ClientOverviewRow): {
+  tone: BadgeTone;
+  label: string;
+} {
   // a dealer's customer never orders from us directly — "no orders" would be misleading
   if (row.dealer && row.state === "idle") return { tone: "neutral", label: "Через дилера" };
   const byState: Record<ClientState, { tone: BadgeTone; label: string }> = {
@@ -31,7 +34,10 @@ function stateBadge(row: ClientOverviewRow): { tone: BadgeTone; label: string } 
       label: row.daysSinceLastOrder === null ? "Заказов ещё не было" : `Нет заказов ${row.daysSinceLastOrder} дн.`,
     },
     ok: { tone: "success", label: "Всё в порядке" },
-    inactive: { tone: "neutral", label: INACTIVE_LABELS[row.status] ?? row.status },
+    inactive: {
+      tone: "neutral",
+      label: INACTIVE_LABELS[row.status] ?? row.status,
+    },
   };
   return byState[row.state];
 }
@@ -103,29 +109,73 @@ const CHOICES: Partial<Record<ColKey, { value: string; label: string; test: (r: 
   debt: [
     { value: "owes", label: "Должен", test: (r) => (r.debt ?? 0) > 0 },
     { value: "prepaid", label: "Предоплата", test: (r) => (r.debt ?? 0) < 0 },
-    { value: "settled", label: "Расчёты закрыты", test: (r) => (r.debt ?? 0) === 0 },
+    {
+      value: "settled",
+      label: "Расчёты закрыты",
+      test: (r) => (r.debt ?? 0) === 0,
+    },
   ],
   overdue: [
-    { value: "yes", label: "Есть просрочка", test: (r) => (r.overdue ?? 0) > 0 },
-    { value: "no", label: "Без просрочки", test: (r) => !((r.overdue ?? 0) > 0) },
+    {
+      value: "yes",
+      label: "Есть просрочка",
+      test: (r) => (r.overdue ?? 0) > 0,
+    },
+    {
+      value: "no",
+      label: "Без просрочки",
+      test: (r) => !((r.overdue ?? 0) > 0),
+    },
   ],
   limit: [
     { value: "set", label: "Есть лимит", test: (r) => r.creditLimit !== null },
     { value: "none", label: "Без лимита", test: (r) => r.creditLimit === null },
-    { value: "near", label: "Использовано 80% и больше", test: (r) => (limitUse(r) ?? 0) >= 0.8 },
-    { value: "over", label: "Лимит превышен", test: (r) => (limitUse(r) ?? 0) > 1 },
+    {
+      value: "near",
+      label: "Использовано 80% и больше",
+      test: (r) => (limitUse(r) ?? 0) >= 0.8,
+    },
+    {
+      value: "over",
+      label: "Лимит превышен",
+      test: (r) => (limitUse(r) ?? 0) > 1,
+    },
   ],
   bonus: [
-    { value: "yes", label: "Есть бонус", test: (r) => (r.bonuses ?? []).length > 0 },
-    { value: "no", label: "Нет бонуса", test: (r) => (r.bonuses ?? []).length === 0 },
+    {
+      value: "yes",
+      label: "Есть бонус",
+      test: (r) => (r.bonuses ?? []).length > 0,
+    },
+    {
+      value: "no",
+      label: "Нет бонуса",
+      test: (r) => (r.bonuses ?? []).length === 0,
+    },
   ],
   state: [
     { value: "active", label: "Активные", test: (r) => r.status === "ACTIVE" },
     { value: "ok", label: "Всё в порядке", test: (r) => r.state === "ok" },
-    { value: "overdue", label: "Есть просрочка", test: (r) => r.state === "overdue" },
-    { value: "limit_exceeded", label: "Лимит превышен", test: (r) => r.state === "limit_exceeded" },
-    { value: "idle", label: "Давно не заказывали", test: (r) => r.state === "idle" },
-    { value: "inactive", label: "Неактивные", test: (r) => r.state === "inactive" },
+    {
+      value: "overdue",
+      label: "Есть просрочка",
+      test: (r) => r.state === "overdue",
+    },
+    {
+      value: "limit_exceeded",
+      label: "Лимит превышен",
+      test: (r) => r.state === "limit_exceeded",
+    },
+    {
+      value: "idle",
+      label: "Давно не заказывали",
+      test: (r) => r.state === "idle",
+    },
+    {
+      value: "inactive",
+      label: "Неактивные",
+      test: (r) => r.state === "inactive",
+    },
   ],
 };
 
@@ -172,7 +222,11 @@ function groupUnderDealers(rows: ClientOverviewRow[]): { row: ClientOverviewRow;
 
 /** What a header's dropdown offers for `key`, counted over the rows the other filters leave. */
 function specFor(key: ColKey, rows: ClientOverviewRow[]): ColumnFilterSpec {
-  if (CHOICES[key]) return { kind: "choice", options: CHOICES[key]!.map(({ value, label }) => ({ value, label })) };
+  if (CHOICES[key])
+    return {
+      kind: "choice",
+      options: CHOICES[key]!.map(({ value, label }) => ({ value, label })),
+    };
   if (key === "bought" || key === "paid") return { kind: "range" };
   const counts = new Map<string, number>();
   for (const r of rows) counts.set(textOf(r, key), (counts.get(textOf(r, key)) ?? 0) + 1);
@@ -192,7 +246,10 @@ export default function ClientsPage() {
   const [listError, setListError] = useState<string | null>(null);
   const [page, setPage] = useState(1);
   const [filters, setFilters] = useState<Filters>(DEFAULT_FILTERS);
-  const [sort, setSort] = useState<{ key: ColKey; dir: 1 | -1 }>({ key: "name", dir: 1 });
+  const [sort, setSort] = useState<{ key: ColKey; dir: 1 | -1 }>({
+    key: "name",
+    dir: 1,
+  });
 
   const [regions, setRegions] = useState<Region[]>([]);
   const [showCreateForm, setShowCreateForm] = useState(false);
@@ -223,7 +280,10 @@ export default function ClientsPage() {
 
   useEffect(() => {
     if (!accessToken) return;
-    api.listRegions(accessToken).then(setRegions).catch(() => undefined);
+    api
+      .listRegions(accessToken)
+      .then(setRegions)
+      .catch(() => undefined);
   }, [accessToken]);
 
   /** Any filter change goes back to the first page — page 3 of the old list means nothing. */
@@ -248,7 +308,12 @@ export default function ClientsPage() {
     setCreateError(null);
     setIsSubmitting(true);
     try {
-      const created = await api.createClient(accessToken, { name: newName, regionId: newRegionId, phone: newPhone || undefined, clientType: newType || undefined });
+      const created = await api.createClient(accessToken, {
+        name: newName,
+        regionId: newRegionId,
+        phone: newPhone || undefined,
+        clientType: newType || undefined,
+      });
       router.push(`/clients/${created.id}`);
     } catch (err) {
       setCreateError(err instanceof ApiError ? err.message : "Не удалось создать клиента");
@@ -316,10 +381,27 @@ export default function ClientsPage() {
               )}`
             : undefined
         }
-        hint="Нажмите на название колонки — откроется список её значений: отметьте нужные или задайте «от / до». Там же сортировка. Синяя колонка — по ней сейчас стоит фильтр."
+        hint="Дилеры и их клиенты, РБУ, заводы ЖБИ и стройобъекты. Нажмите на клиента — откроется карточка: заказы, долги, оплаты. Название колонки — фильтр и сортировка."
+        actions={
+          <>
+            {can("clients.create") && (
+              <Link href="/import-export" className="btn">
+                <Upload size={18} aria-hidden />
+                Импорт из Excel
+              </Link>
+            )}
+            <ExportButton type="clients" label="Экспорт" filters={{}} requires={["clients.export", "clients.view"]} />
+            {can("clients.create") && (
+              <button type="button" className="btn dark" onClick={() => setShowCreateForm((v) => !v)}>
+                <Plus size={18} strokeWidth={2.2} aria-hidden />
+                Добавить клиента
+              </button>
+            )}
+          </>
+        }
       />
 
-      <div className="toolbar">
+      <div className="toolbar" role="group" aria-label="Быстрый фильтр">
         <button type="button" className="chip" aria-pressed={filters.state?.choice === "active"} onClick={() => toggleChoice("state", "active")}>
           Активные
         </button>
@@ -340,6 +422,7 @@ export default function ClientsPage() {
           <button
             type="button"
             className="btn ghost"
+            style={{ color: "var(--accent-ink)" }}
             onClick={() => {
               setFilters(DEFAULT_FILTERS);
               setPage(1);
@@ -348,23 +431,20 @@ export default function ClientsPage() {
             Сбросить фильтры
           </button>
         )}
-        <span className="app-spacer" />
-        {can("clients.create") && (
-          <Link href="/import-export" className="btn">
-            Импорт из Excel
-          </Link>
-        )}
-        <ExportButton type="clients" label="Экспорт" filters={{}} requires={["clients.export", "clients.view"]} />
-        {can("clients.create") && (
-          <button type="button" className="btn pri" onClick={() => setShowCreateForm((v) => !v)}>
-            <Plus size={18} aria-hidden />
-            Добавить клиента
-          </button>
-        )}
       </div>
 
       {showCreateForm && (
-        <form onSubmit={handleCreate} className="card" style={{ display: "flex", gap: 14, alignItems: "flex-end", flexWrap: "wrap", marginBottom: 18 }}>
+        <form
+          onSubmit={handleCreate}
+          className="card"
+          style={{
+            display: "flex",
+            gap: 14,
+            alignItems: "flex-end",
+            flexWrap: "wrap",
+            marginBottom: 18,
+          }}
+        >
           <label className="field" style={{ flex: "1 1 240px" }}>
             <span className="lbl">Название</span>
             <input className="input" value={newName} onChange={(e) => setNewName(e.target.value)} required />
@@ -400,194 +480,219 @@ export default function ClientsPage() {
           <button type="submit" className="btn pri" disabled={isSubmitting}>
             {isSubmitting ? "Создаём..." : "Создать"}
           </button>
-          {createError && <p className="neg" style={{ width: "100%" }}>{createError}</p>}
+          {createError && (
+            <p className="neg" style={{ width: "100%" }}>
+              {createError}
+            </p>
+          )}
         </form>
       )}
 
       {listError && <p className="neg">{listError}</p>}
 
-      <div style={{ overflowX: "auto" }}>
-        <table className="tight">
-          <thead>
-            <tr>
-              {visibleColumns.map((c) => (
-                <ColumnFilterHeader
-                  key={c.key}
-                  label={c.label}
-                  numeric={NUMERIC.includes(c.key)}
-                  spec={specFor(c.key, applyFilters(all, filters, c.key))}
-                  value={filters[c.key]}
-                  onChange={(v) => setFilter(c.key, v)}
-                  sortDir={sort.key === c.key ? sort.dir : null}
-                  onSort={(dir) => setSort({ key: c.key, dir })}
-                />
-              ))}
-            </tr>
-          </thead>
-          <tbody>
-            {shown.map(({ row, nested }) => {
-              const badge = stateBadge(row);
-              const debt = row.debt;
-              return (
-                <tr key={row.id} className="click" onClick={() => router.push(`/clients/${row.id}`)}>
-                  <td style={nested ? { paddingLeft: 30 } : undefined}>
-                    {nested && (
-                      <span className="small" aria-hidden style={{ marginLeft: -16, marginRight: 4 }}>
-                        └
-                      </span>
-                    )}
-                    {/* a real link too, so the row works from the keyboard and "open in new tab" */}
-                    <Link href={`/clients/${row.id}`} className="row-link" onClick={(e) => e.stopPropagation()}>
-                      {row.name}
-                    </Link>
-                    <div className="small">
-                      {row.inns.length ? `ИНН ${row.inns.join(", ")}` : "юрлиц нет"}
-                      {row.dealerClientCount > 0 && ` · ${plural(row.dealerClientCount, ["клиент", "клиента", "клиентов"])} у дилера`}
-                    </div>
-                  </td>
-                  <td>
-                    {row.phone ? (
-                      <a href={`tel:${row.phone.replace(/[^\d+]/g, "")}`} onClick={(e) => e.stopPropagation()}>
-                        {row.phone}
-                      </a>
-                    ) : (
-                      "—"
-                    )}
-                  </td>
-                  <td>{row.clientType ? CLIENT_TYPE_LABELS[row.clientType] : "—"}</td>
-                  <td>
-                    {row.dealer ? (
-                      <Link href={`/clients/${row.dealer.id}`} onClick={(e) => e.stopPropagation()}>
-                        {row.dealer.name}
-                      </Link>
-                    ) : (
-                      "—"
-                    )}
-                  </td>
-                  <td>{row.region.name}</td>
-                  <td>{row.assignedManager.fullName}</td>
-                  <td className="num">{row.legalEntityCount}</td>
-                  {seesSales && (
-                    <td className="num">
-                      {row.bought ? (
-                        <>
-                          {formatMoney(row.bought)}
-                          <div className="small">{formatQuantity(row.boughtTonnes ?? 0)} т</div>
-                        </>
-                      ) : (
-                        "—"
-                      )}
-                    </td>
-                  )}
-                  {seesDebt && <td className="num">{row.paid ? formatMoney(row.paid) : "—"}</td>}
-                  {seesDebt && (
-                    <td className="num">
-                      {debt === null ? (
-                        "—"
-                      ) : debt > 0 ? (
-                        <strong className="neg">{formatMoney(debt)}</strong>
-                      ) : debt < 0 ? (
-                        <span style={{ color: "var(--success)" }}>
-                          предоплата
-                          <div>{formatMoney(-debt)}</div>
+      <section className="panel" aria-label="Список клиентов">
+        <div style={{ overflowX: "auto" }}>
+          <table className="tight">
+            <thead>
+              <tr>
+                {visibleColumns.map((c) => (
+                  <ColumnFilterHeader
+                    key={c.key}
+                    label={c.label}
+                    numeric={NUMERIC.includes(c.key)}
+                    spec={specFor(c.key, applyFilters(all, filters, c.key))}
+                    value={filters[c.key]}
+                    onChange={(v) => setFilter(c.key, v)}
+                    sortDir={sort.key === c.key ? sort.dir : null}
+                    onSort={(dir) => setSort({ key: c.key, dir })}
+                  />
+                ))}
+              </tr>
+            </thead>
+            <tbody>
+              {shown.map(({ row, nested }) => {
+                const badge = stateBadge(row);
+                const debt = row.debt;
+                return (
+                  <tr key={row.id} className="click" onClick={() => router.push(`/clients/${row.id}`)}>
+                    <td style={nested ? { paddingLeft: 30 } : undefined}>
+                      {nested && (
+                        <span className="small" aria-hidden style={{ marginLeft: -16, marginRight: 4 }}>
+                          └
                         </span>
+                      )}
+                      {/* a real link too, so the row works from the keyboard and "open in new tab" */}
+                      <Link href={`/clients/${row.id}`} className="row-link" onClick={(e) => e.stopPropagation()}>
+                        {row.name}
+                      </Link>
+                      <div className="small">
+                        {row.inns.length ? `ИНН ${row.inns.join(", ")}` : "юрлиц нет"}
+                        {row.dealerClientCount > 0 && ` · ${plural(row.dealerClientCount, ["клиент", "клиента", "клиентов"])} у дилера`}
+                      </div>
+                    </td>
+                    <td>
+                      {row.phone ? (
+                        <a href={`tel:${row.phone.replace(/[^\d+]/g, "")}`} onClick={(e) => e.stopPropagation()}>
+                          {row.phone}
+                        </a>
                       ) : (
-                        <span className="small">0</span>
+                        "—"
                       )}
                     </td>
-                  )}
-                  {seesDebt && <td className={row.overdue ? "num neg" : "num"}>{row.overdue ? formatMoney(row.overdue) : "—"}</td>}
-                  {seesDebt && (
-                    <td className="num">
-                      <LimitCell row={row} />
+                    <td>{row.clientType ? CLIENT_TYPE_LABELS[row.clientType] : "—"}</td>
+                    <td>
+                      {row.dealer ? (
+                        <Link href={`/clients/${row.dealer.id}`} onClick={(e) => e.stopPropagation()}>
+                          {row.dealer.name}
+                        </Link>
+                      ) : (
+                        "—"
+                      )}
                     </td>
-                  )}
-                  {seesBonuses && (
-                    <td className="num">
-                      {row.bonuses && row.bonuses.length > 0
-                        ? row.bonuses.map((b) => (
-                            <div key={b.unit}>
-                              {formatQuantity(b.balance)} {b.unit}
-                            </div>
-                          ))
-                        : "—"}
+                    <td>{row.region.name}</td>
+                    <td>{row.assignedManager.fullName}</td>
+                    <td className="num">{row.legalEntityCount}</td>
+                    {seesSales && (
+                      <td className="num">
+                        {row.bought ? (
+                          <>
+                            {formatMoney(row.bought)}
+                            <div className="small">{formatQuantity(row.boughtTonnes ?? 0)} т</div>
+                          </>
+                        ) : (
+                          "—"
+                        )}
+                      </td>
+                    )}
+                    {seesDebt && <td className="num">{row.paid ? formatMoney(row.paid) : "—"}</td>}
+                    {seesDebt && (
+                      <td className="num">
+                        {debt === null ? (
+                          "—"
+                        ) : debt > 0 ? (
+                          <strong className="neg">{formatMoney(debt)}</strong>
+                        ) : debt < 0 ? (
+                          <span style={{ color: "var(--success)" }}>
+                            предоплата
+                            <div>{formatMoney(-debt)}</div>
+                          </span>
+                        ) : (
+                          <span className="small">0</span>
+                        )}
+                      </td>
+                    )}
+                    {seesDebt && <td className={row.overdue ? "num neg" : "num"}>{row.overdue ? formatMoney(row.overdue) : "—"}</td>}
+                    {seesDebt && (
+                      <td className="num">
+                        <LimitCell row={row} />
+                      </td>
+                    )}
+                    {seesBonuses && (
+                      <td className="num">
+                        {row.bonuses && row.bonuses.length > 0
+                          ? row.bonuses.map((b) => (
+                              <div key={b.unit}>
+                                {formatQuantity(b.balance)} {b.unit}
+                              </div>
+                            ))
+                          : "—"}
+                      </td>
+                    )}
+                    <td>
+                      <StatusBadge tone={badge.tone}>{badge.label}</StatusBadge>
                     </td>
-                  )}
-                  <td>
-                    <StatusBadge tone={badge.tone}>{badge.label}</StatusBadge>
+                  </tr>
+                );
+              })}
+              {overview && shown.length === 0 && (
+                <tr>
+                  <td colSpan={visibleColumns.length} className="small">
+                    {all.length === 0 ? "Клиентов пока нет — добавьте первого или загрузите список из Excel." : "Под выбранные фильтры никто не подходит."}
                   </td>
                 </tr>
-              );
-            })}
-            {overview && shown.length === 0 && (
-              <tr>
-                <td colSpan={visibleColumns.length} className="small">
-                  {all.length === 0 ? "Клиентов пока нет — добавьте первого или загрузите список из Excel." : "Под выбранные фильтры никто не подходит."}
-                </td>
-              </tr>
+              )}
+            </tbody>
+            {rows.length > 0 && (seesSales || seesDebt) && (
+              <tfoot>
+                <tr>
+                  <td colSpan={7}>
+                    <strong>Итого по {plural(rows.length, ["клиенту", "клиентам", "клиентам"])}</strong>
+                  </td>
+                  {seesSales && (
+                    <td className="num">
+                      <strong>{formatMoney(totals.bought)}</strong>
+                      <div className="small">{formatQuantity(totals.tonnes)} т</div>
+                    </td>
+                  )}
+                  {seesDebt && (
+                    <td className="num">
+                      <strong>{formatMoney(totals.paid)}</strong>
+                    </td>
+                  )}
+                  {seesDebt && (
+                    <td className="num">
+                      <strong className={totals.owe ? "neg" : undefined}>{formatMoney(totals.owe)}</strong>
+                      {totals.prepaid > 0 && (
+                        <div className="small" style={{ color: "var(--success)" }}>
+                          предоплаты {formatMoney(totals.prepaid)}
+                        </div>
+                      )}
+                    </td>
+                  )}
+                  {seesDebt && (
+                    <td className="num">
+                      <strong className={totals.overdue ? "neg" : undefined}>{totals.overdue ? formatMoney(totals.overdue) : "—"}</strong>
+                    </td>
+                  )}
+                  {seesDebt && <td className="num">{totals.limit ? <strong>{formatMoney(totals.limit)}</strong> : "—"}</td>}
+                  {seesBonuses && <td />}
+                  <td />
+                </tr>
+              </tfoot>
             )}
-          </tbody>
-          {rows.length > 0 && (seesSales || seesDebt) && (
-            <tfoot>
-              <tr>
-                <td colSpan={7}>
-                  <strong>Итого по {plural(rows.length, ["клиенту", "клиентам", "клиентам"])}</strong>
-                </td>
-                {seesSales && (
-                  <td className="num">
-                    <strong>{formatMoney(totals.bought)}</strong>
-                    <div className="small">{formatQuantity(totals.tonnes)} т</div>
-                  </td>
-                )}
-                {seesDebt && (
-                  <td className="num">
-                    <strong>{formatMoney(totals.paid)}</strong>
-                  </td>
-                )}
-                {seesDebt && (
-                  <td className="num">
-                    <strong className={totals.owe ? "neg" : undefined}>{formatMoney(totals.owe)}</strong>
-                    {totals.prepaid > 0 && <div className="small" style={{ color: "var(--success)" }}>предоплаты {formatMoney(totals.prepaid)}</div>}
-                  </td>
-                )}
-                {seesDebt && (
-                  <td className="num">
-                    <strong className={totals.overdue ? "neg" : undefined}>{totals.overdue ? formatMoney(totals.overdue) : "—"}</strong>
-                  </td>
-                )}
-                {seesDebt && <td className="num">{totals.limit ? <strong>{formatMoney(totals.limit)}</strong> : "—"}</td>}
-                {seesBonuses && <td />}
-                <td />
-              </tr>
-            </tfoot>
-          )}
-        </table>
-      </div>
-
-      {rows.length > PAGE_SIZE && (
-        <div className="small" style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 12, marginTop: 12, flexWrap: "wrap" }}>
-          <span>
-            Показано {(currentPage - 1) * PAGE_SIZE + 1}–{Math.min(currentPage * PAGE_SIZE, rows.length)} из {rows.length}
-          </span>
-          <nav aria-label="Страницы" style={{ display: "flex", gap: 4, alignItems: "center" }}>
-            <button type="button" className="btn ghost sm" disabled={currentPage <= 1} onClick={() => setPage(currentPage - 1)} aria-label="Предыдущая страница">
-              ‹
-            </button>
-            {pageList(currentPage, pageCount).map((entry, index) =>
-              entry === "gap" ? (
-                <span key={`gap-${index}`}>…</span>
-              ) : (
-                <button key={entry} type="button" className={entry === currentPage ? "btn sm" : "btn ghost sm"} aria-current={entry === currentPage ? "page" : undefined} onClick={() => setPage(entry)}>
-                  {entry}
-                </button>
-              ),
-            )}
-            <button type="button" className="btn ghost sm" disabled={currentPage >= pageCount} onClick={() => setPage(currentPage + 1)} aria-label="Следующая страница">
-              ›
-            </button>
-          </nav>
+          </table>
         </div>
-      )}
+
+        {rows.length > 0 && (
+          <div className="panel-foot">
+            <strong>
+              {plural(rows.length, ["клиент", "клиента", "клиентов"])}
+              {changed ? ` из ${all.length}` : ""}
+            </strong>
+            <span className="app-spacer" />
+            {rows.length > PAGE_SIZE && (
+              <>
+                <span className="small">
+                  Показано {(currentPage - 1) * PAGE_SIZE + 1}–{Math.min(currentPage * PAGE_SIZE, rows.length)} из {rows.length}
+                </span>
+                <nav aria-label="Страницы" style={{ display: "flex", gap: 4, alignItems: "center" }}>
+                  <button type="button" className="btn sm" disabled={currentPage <= 1} onClick={() => setPage(currentPage - 1)} aria-label="Предыдущая страница">
+                    ‹ Назад
+                  </button>
+                  {pageList(currentPage, pageCount).map((entry, index) =>
+                    entry === "gap" ? (
+                      <span key={`gap-${index}`}>…</span>
+                    ) : (
+                      <button
+                        key={entry}
+                        type="button"
+                        className={entry === currentPage ? "btn sm dark" : "btn ghost sm"}
+                        aria-current={entry === currentPage ? "page" : undefined}
+                        onClick={() => setPage(entry)}
+                      >
+                        {entry}
+                      </button>
+                    ),
+                  )}
+                  <button type="button" className="btn sm" disabled={currentPage >= pageCount} onClick={() => setPage(currentPage + 1)} aria-label="Следующая страница">
+                    Вперёд ›
+                  </button>
+                </nav>
+              </>
+            )}
+          </div>
+        )}
+      </section>
     </main>
   );
 }
@@ -600,14 +705,13 @@ function LimitCell({ row }: { row: ClientOverviewRow }) {
   const percent = Math.round(use * 100);
   const warn = use >= 0.8 && use <= 1;
   return (
-    <div style={{ minWidth: 110 }}>
-      {formatMoney(row.creditLimit)}
-      <div className={use > 1 ? "small neg" : "small"} style={warn ? { color: "var(--warning)" } : undefined}>
-        использовано {percent}%
+    <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+      <div className="meter" style={{ marginTop: 0, width: 88, flex: "none" }}>
+        <i className={use > 1 ? "over" : warn ? "warn" : undefined} style={{ width: `${Math.min(percent, 100)}%` }} />
       </div>
-      <div className="meter" style={{ marginTop: 4, height: 5 }}>
-        <i className={use > 1 ? "over" : undefined} style={{ width: `${Math.min(percent, 100)}%`, background: warn ? "var(--warning)" : undefined }} />
-      </div>
+      <span style={{ fontSize: 13 }} className={use > 1 ? "neg" : undefined}>
+        {percent}% из {formatCompact(row.creditLimit)}
+      </span>
     </div>
   );
 }

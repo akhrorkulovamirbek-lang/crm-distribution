@@ -14,10 +14,12 @@ import {
   type DebtRecord,
   type OutletRecord, CLIENT_TYPE_LABELS, type ClientType } from "@/lib/api-client";
 import { AppHeader } from "@/components/app-header";
+import { StatusBadge } from "@/components/status-badge";
+import { formatCompact, plural } from "@/lib/format";
 import { DownloadFileButton, UploadButton } from "@/components/file-controls";
 import { ClientPurchaseHistory } from "@/components/client-purchase-history";
 import { formatBonusQuantity } from "@/lib/bonus-labels";
-import { cellStyle, compactButtonStyle, formRowStyle, infoLineStyle, inputStyle, labelStyle, primaryButtonStyle, secondaryButtonStyle } from "@/lib/ui-styles";
+import { cellStyle, compactButtonStyle, formRowStyle, inputStyle, labelStyle, primaryButtonStyle, secondaryButtonStyle } from "@/lib/ui-styles";
 
 const STATUS_LABELS: Record<ClientStatus, string> = {
   ACTIVE: "Активный",
@@ -254,112 +256,130 @@ function ClientDetailContent() {
     );
   }
 
-  return (
-    <main style={{ padding: 32, maxWidth: 960, margin: "0 auto" }}>
-      <AppHeader title="Клиенты" />
+  const debtList = client ? (client.legalEntities ?? []).map((le) => debts[le.id]).filter((d): d is DebtRecord => !!d) : [];
+  const seesDebt = debtList.length > 0;
+  const totalDebt = debtList.reduce((sum, d) => sum + Number(d.totalDebt), 0);
+  const totalOverdue = debtList.reduce((sum, d) => sum + Number(d.overdueDebt), 0);
+  const maxDaysOverdue = debtList.reduce((max, d) => Math.max(max, d.daysOverdue), 0);
+  const limits = Object.values(creditLimits).filter((l): l is CreditLimitRecord => !!l);
+  const totalLimit = limits.reduce((sum, l) => sum + Number(l.amount), 0);
+  const limitUse = totalLimit > 0 ? Math.round((Math.max(totalDebt, 0) / totalLimit) * 100) : null;
 
-      {loadError && <p style={{ color: "var(--danger)" }}>{loadError}</p>}
+  return (
+    <main>
+      {client ? (
+        <AppHeader
+          title={client.name}
+          back={{ href: "/clients", label: "Клиенты" }}
+          actions={
+            <>
+              {can("finance.payment.create") && !client.dealer && (
+                <Link href="/payments#new" className="btn dark">
+                  Внести оплату
+                </Link>
+              )}
+              {client.status !== "ARCHIVED" && can("clients.edit") && (
+                <button type="button" onClick={handleArchive} className="btn">
+                  Архивировать
+                </button>
+              )}
+            </>
+          }
+        />
+      ) : (
+        <AppHeader title="Клиент" back={{ href: "/clients", label: "Клиенты" }} />
+      )}
+
+      {loadError && <p className="neg">{loadError}</p>}
 
       {client && (
         <>
-          <section
-            style={{
-              display: "flex",
-              justifyContent: "space-between",
-              alignItems: "flex-start",
-              marginBottom: 24,
-              padding: 16,
-              border: "1px solid var(--border-strong)",
-              borderRadius: 8,
-            }}
-          >
-            <div>
-              <h2 style={{ fontSize: 18, marginBottom: 6 }}>{client.name}</h2>
+          <div style={{ display: "flex", flexWrap: "wrap", gap: 8, margin: "-8px 0 20px" }}>
+            {client.clientType && <StatusBadge tone="neutral">{CLIENT_TYPE_LABELS[client.clientType]}</StatusBadge>}
+            <StatusBadge tone="neutral">{client.region.name}</StatusBadge>
+            <StatusBadge tone="neutral">Менеджер: {client.assignedManager.fullName}</StatusBadge>
+            {client.dealer && <StatusBadge tone="info">Через дилера</StatusBadge>}
+            {client.status === "ARCHIVED" ? (
+              <StatusBadge tone="neutral">{STATUS_LABELS[client.status]}</StatusBadge>
+            ) : totalOverdue > 0 ? (
+              <StatusBadge tone="danger">Есть просрочка</StatusBadge>
+            ) : limitUse !== null && limitUse >= 80 ? (
+              <StatusBadge tone="warning">Лимит почти исчерпан</StatusBadge>
+            ) : null}
+          </div>
 
-              <p style={infoLineStyle}>Регион: {client.region.name}</p>
-              <p style={infoLineStyle}>
-                Тип клиента:{" "}
-                {can("clients.edit") ? (
-                  <select
-                    value={client.clientType ?? ""}
-                    onChange={(e) => {
-                      if (!accessToken) return;
-                      api
-                        .updateClient(accessToken, client.id, { clientType: (e.target.value || null) as ClientType })
-                        .then(load)
-                        .catch((err) => setLoadError(err instanceof ApiError ? err.message : "Не удалось сохранить тип"));
-                    }}
-                    className="input"
-                    style={{ display: "inline-block", width: "auto", height: 34, padding: "0 10px" }}
-                  >
-                    <option value="">не указан</option>
-                    {(Object.keys(CLIENT_TYPE_LABELS) as ClientType[]).map((t) => (
-                      <option key={t} value={t}>
-                        {CLIENT_TYPE_LABELS[t]}
-                      </option>
-                    ))}
-                  </select>
-                ) : (
-                  (client.clientType && CLIENT_TYPE_LABELS[client.clientType]) ?? "не указан"
-                )}
-              </p>
-              {(client.dealer || (client.clientType !== "DEALER" && (client.dealerClients ?? []).length === 0)) && (
-                <p style={infoLineStyle}>
-                  Дилер:{" "}
-                  {can("clients.edit") ? (
-                    <select
-                      value={client.dealerId ?? ""}
-                      onChange={(e) => setDealer(client.id, e.target.value || null)}
-                      className="input"
-                      style={{ display: "inline-block", width: "auto", height: 34, padding: "0 10px" }}
-                    >
-                      <option value="">нет — наш прямой клиент</option>
-                      {allClients
-                        .filter((c) => c.clientType === "DEALER" && !c.dealerId && c.id !== client.id)
-                        .map((c) => (
-                          <option key={c.id} value={c.id}>
-                            {c.name}
-                          </option>
-                        ))}
-                    </select>
-                  ) : (
-                    !client.dealer && "нет — наш прямой клиент"
-                  )}
-                  {client.dealer && (
-                    <>
-                      {" "}
-                      <Link href={`/clients/${client.dealer.id}`} style={{ textDecoration: "underline" }}>
-                        {can("clients.edit") ? "открыть" : client.dealer.name}
-                      </Link>
-                    </>
-                  )}
-                </p>
-              )}
-              {client.dealer && (
-                <p style={{ ...infoLineStyle, color: "var(--muted, #666)" }}>Заказы, оплаты и долг — через дилера «{client.dealer.name}».</p>
-              )}
-              {dealerError && <p style={{ color: "var(--danger)" }}>{dealerError}</p>}
-              <p style={infoLineStyle}>Менеджер: {client.assignedManager.fullName}</p>
-              <p style={infoLineStyle}>Статус: {STATUS_LABELS[client.status]}</p>
-              {client.phone && <p style={infoLineStyle}>Телефон: {client.phone}</p>}
-              {client.contactPerson && <p style={infoLineStyle}>Контактное лицо: {client.contactPerson}</p>}
-              {client.comment && <p style={infoLineStyle}>Комментарий: {client.comment}</p>}
-              {bonuses && (
-                <p style={infoLineStyle}>
-                  Бонусы: {bonuses.length > 0 ? bonuses.map((b) => `${formatBonusQuantity(b.balance)} ${b.unit}`).join(" · ") : "нет"}{" "}
-                  <Link href={`/bonuses/${client.id}`} style={{ textDecoration: "underline" }}>
-                    история и операции
-                  </Link>
-                </p>
+          {totalOverdue > 0 && (
+            <div role="alert" className="alert danger" style={{ marginTop: 0, marginBottom: 20, display: "flex", flexWrap: "wrap", alignItems: "center", gap: "12px 16px" }}>
+              <div style={{ flex: "1 1 320px" }}>
+                <div style={{ fontWeight: 600 }}>
+                  Просрочено {formatCompact(totalOverdue)} сум · {plural(maxDaysOverdue, ["день", "дня", "дней"])}
+                </div>
+                <div className="small" style={{ color: "var(--text-2)" }}>
+                  Новые заказы сверх лимита уйдут на согласование руководителю.
+                </div>
+              </div>
+              {can("finance.payment.create") && (
+                <Link href="/payments#new" className="btn" style={{ background: "var(--danger)", borderColor: "var(--danger)", color: "#fff" }}>
+                  Внести оплату
+                </Link>
               )}
             </div>
-            {client.status !== "ARCHIVED" && (
-              <button onClick={handleArchive} style={secondaryButtonStyle}>
-                Архивировать
-              </button>
-            )}
-          </section>
+          )}
 
+          {!client.dealer && (seesDebt || bonuses) && (
+            <div className="kpis" style={{ gridTemplateColumns: "repeat(auto-fit, minmax(200px, 1fr))", marginBottom: 20 }}>
+              {seesDebt && (
+                <div className="card" style={{ padding: "16px 18px" }}>
+                  <div className="kpi-label">Долг</div>
+                  <div className="kpi-value" style={{ fontSize: 24 }}>
+                    {totalDebt > 0 ? formatCompact(totalDebt) : totalDebt < 0 ? `+${formatCompact(-totalDebt)}` : "0"}
+                  </div>
+                  <div className={totalOverdue > 0 ? "small neg" : "small"}>
+                    {totalOverdue > 0 ? `из них просрочено ${formatCompact(totalOverdue)}` : totalDebt < 0 ? "предоплата клиента" : "просрочки нет"}
+                  </div>
+                </div>
+              )}
+              {seesDebt && (
+                <div className="card" style={{ padding: "16px 18px" }}>
+                  <div className="kpi-label">Кредитный лимит</div>
+                  <div className="kpi-value" style={{ fontSize: 24 }}>
+                    {totalLimit > 0 ? formatCompact(totalLimit) : "не задан"}
+                  </div>
+                  {limitUse !== null && (
+                    <>
+                      <div className="meter" style={{ marginTop: 4 }}>
+                        <i className={limitUse > 100 ? "over" : limitUse >= 80 ? "warn" : undefined} style={{ width: `${Math.min(limitUse, 100)}%` }} />
+                      </div>
+                      <div className="small" style={limitUse >= 80 ? { color: limitUse > 100 ? "var(--danger)" : "var(--warning)" } : undefined}>
+                        использовано {limitUse}% · свободно {formatCompact(Math.max(totalLimit - Math.max(totalDebt, 0), 0))}
+                      </div>
+                    </>
+                  )}
+                </div>
+              )}
+              {bonuses && (
+                <div className="card" style={{ padding: "16px 18px" }}>
+                  <div className="kpi-label">Бонус</div>
+                  <div className="kpi-value" style={{ fontSize: 24 }}>
+                    {bonuses.length > 0 ? bonuses.map((b) => `${formatBonusQuantity(b.balance)} ${b.unit}`).join(" · ") : "0"}
+                  </div>
+                  <Link href={`/bonuses/${client.id}`} className="small" style={{ color: "var(--accent-ink)" }}>
+                    история и операции →
+                  </Link>
+                </div>
+              )}
+              <div className="card" style={{ padding: "16px 18px" }}>
+                <div className="kpi-label">Юрлица и точки</div>
+                <div className="kpi-value" style={{ fontSize: 24 }}>
+                  {(client.legalEntities ?? []).length} <small>юрлиц</small>
+                </div>
+                <div className="small">торговых точек: {outlets.length}</div>
+              </div>
+            </div>
+          )}
+
+          <div style={{ display: "flex", flexWrap: "wrap", alignItems: "flex-start", gap: 16 }}>
+            <div style={{ flex: "3 1 560px", minWidth: 0 }}>
           {client.clientType === "DEALER" && !client.dealer && (
             <section style={{ marginBottom: 32 }}>
               <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 12, gap: 12, flexWrap: "wrap" }}>
@@ -636,6 +656,108 @@ function ClientDetailContent() {
               </tbody>
             </table>
           </section>
+            </div>
+
+            <aside style={{ flex: "1 1 280px", minWidth: 0, display: "flex", flexDirection: "column", gap: 16 }}>
+              <section className="card" style={{ display: "flex", flexDirection: "column", gap: 12 }}>
+                <h2 style={{ fontSize: 15 }}>Контакты</h2>
+                <div className="facts" style={{ gridTemplateColumns: "1fr", gap: 12 }}>
+                  <div>
+                    <span className="k">Контактное лицо</span>
+                    <span style={{ fontWeight: 500 }}>{client.contactPerson ?? "—"}</span>
+                  </div>
+                  <div>
+                    <span className="k">Телефон</span>
+                    {client.phone ? (
+                      <a href={`tel:${client.phone.replace(/[^+\d]/g, "")}`} style={{ fontWeight: 500 }}>
+                        {client.phone}
+                      </a>
+                    ) : (
+                      <span>—</span>
+                    )}
+                  </div>
+                  {client.comment && (
+                    <div>
+                      <span className="k">Комментарий</span>
+                      <span>{client.comment}</span>
+                    </div>
+                  )}
+                </div>
+              </section>
+
+              <section className="card" style={{ display: "flex", flexDirection: "column", gap: 12 }}>
+                <h2 style={{ fontSize: 15 }}>О клиенте</h2>
+                <label className="field">
+                  <span className="k small">Тип клиента</span>
+                  <span>
+                {can("clients.edit") ? (
+                  <select
+                    value={client.clientType ?? ""}
+                    onChange={(e) => {
+                      if (!accessToken) return;
+                      api
+                        .updateClient(accessToken, client.id, { clientType: (e.target.value || null) as ClientType })
+                        .then(load)
+                        .catch((err) => setLoadError(err instanceof ApiError ? err.message : "Не удалось сохранить тип"));
+                    }}
+                    className="input"
+                    style={{ width: "100%" }}
+                  >
+                    <option value="">не указан</option>
+                    {(Object.keys(CLIENT_TYPE_LABELS) as ClientType[]).map((t) => (
+                      <option key={t} value={t}>
+                        {CLIENT_TYPE_LABELS[t]}
+                      </option>
+                    ))}
+                  </select>
+                ) : (
+                  (client.clientType && CLIENT_TYPE_LABELS[client.clientType]) ?? "не указан"
+                )}
+                  </span>
+                </label>
+                {(client.dealer || (client.clientType !== "DEALER" && (client.dealerClients ?? []).length === 0)) && (
+                  <div className="field">
+                    <span className="k small">Дилер</span>
+                    <span>
+                  {can("clients.edit") ? (
+                    <select
+                      value={client.dealerId ?? ""}
+                      onChange={(e) => setDealer(client.id, e.target.value || null)}
+                      className="input"
+                      style={{ width: "100%" }}
+                    >
+                      <option value="">нет — наш прямой клиент</option>
+                      {allClients
+                        .filter((c) => c.clientType === "DEALER" && !c.dealerId && c.id !== client.id)
+                        .map((c) => (
+                          <option key={c.id} value={c.id}>
+                            {c.name}
+                          </option>
+                        ))}
+                    </select>
+                  ) : (
+                    !client.dealer && "нет — наш прямой клиент"
+                  )}
+                  {client.dealer && (
+                    <>
+                      {" "}
+                      <Link href={`/clients/${client.dealer.id}`} style={{ textDecoration: "underline" }}>
+                        {can("clients.edit") ? "открыть" : client.dealer.name}
+                      </Link>
+                    </>
+                  )}
+                    </span>
+                    {client.dealer && <span className="small">Заказы, оплаты и долг — через дилера «{client.dealer.name}».</span>}
+                  </div>
+                )}
+                {dealerError && <p className="neg">{dealerError}</p>}
+                <div className="kv" style={{ borderBottom: "none", padding: 0 }}>
+                  <span>Статус</span>
+                  <span>{STATUS_LABELS[client.status]}</span>
+                </div>
+              </section>
+            </aside>
+          </div>
         </>
       )}
     </main>

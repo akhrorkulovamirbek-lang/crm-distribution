@@ -26,7 +26,8 @@ export default function PaymentsPage() {
   const [listError, setListError] = useState<string | null>(null);
   const [clients, setClients] = useState<ClientRecord[]>([]);
 
-  const [showForm, setShowForm] = useState(false);
+  // «Внести оплату» from Долги or a client card lands here with #new: the form starts open
+  const [showForm, setShowForm] = useState(() => typeof window !== "undefined" && window.location.hash === "#new");
   const [clientId, setClientId] = useState("");
   // the selected client's legal entities with their balances, tagged with the client they belong to
   const [balances, setBalances] = useState<{ clientId: string; rows: DebtListEntry[] } | null>(null);
@@ -116,15 +117,18 @@ export default function PaymentsPage() {
 
   return (
     <main>
-      <AppHeader title="Оплаты" subtitle={`Всего оплат: ${payments.length}`} />
-
-      {canCreate && (
-        <div className="toolbar">
-          <button onClick={() => setShowForm((v) => !v)} className="btn pri">
-            Внести оплату
-          </button>
-        </div>
-      )}
+      <AppHeader
+        title="Долги и оплаты"
+        subtitle={`Всего оплат: ${payments.length}`}
+        hint="Все оплаты клиентов. Внесённая оплата сразу уменьшает долг юрлица."
+        actions={
+          canCreate && (
+            <button onClick={() => setShowForm((v) => !v)} className="btn dark">
+              Внести оплату
+            </button>
+          )
+        }
+      />
 
       {savedNote && <p className="small" style={{ marginBottom: 12 }}>{savedNote}</p>}
 
