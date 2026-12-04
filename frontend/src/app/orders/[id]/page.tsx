@@ -6,9 +6,12 @@ import { useParams, useRouter } from "next/navigation";
 import { useAuth } from "@/lib/auth-context";
 import { api, ApiError, PACKAGING_LABELS, type CreditPreview, type OrderRecord, type ShipmentRecord } from "@/lib/api-client";
 import { AppHeader } from "@/components/app-header";
+import { PaymentDialog } from "@/components/client-actions";
+import { EditOrderDialog } from "@/components/orders/edit-order-dialog";
+import { Banknote, FileText, Pencil, Repeat, Truck } from "lucide-react";
 import { StatusBadge } from "@/components/status-badge";
 import { ORDER_STATUS_LABELS, ORDER_STATUS_TONES } from "@/lib/order-status";
-import { formatCompact, formatDateTime, formatMoney, formatQuantity } from "@/lib/format";
+import { formatCompact, formatDateTime, formatMoney, formatQuantity, unitShort } from "@/lib/format";
 
 export default function OrderDetailPage() {
   return (
@@ -37,12 +40,11 @@ function OrderDetailContent() {
   const [showCancelForm, setShowCancelForm] = useState(false);
   const [cancelReason, setCancelReason] = useState("");
 
-  const [showEditForm, setShowEditForm] = useState(false);
-  const [editReason, setEditReason] = useState("");
-  const [editComment, setEditComment] = useState("");
 
   const [shipments, setShipments] = useState<ShipmentRecord[]>([]);
   const [showShipForm, setShowShipForm] = useState(false);
+  const [dialog, setDialog] = useState<"edit" | "payment" | null>(null);
+  const [note, setNote] = useState<string | null>(null);
   const [shipQuantities, setShipQuantities] = useState<Record<string, string>>({});
   // null = not editing; a string = the "Машина" line is being edited
   const [vehicleDraft, setVehicleDraft] = useState<string | null>(null);
@@ -159,27 +161,6 @@ function OrderDetailContent() {
     }
   }
 
-  async function submitEdit(e: FormEvent) {
-    e.preventDefault();
-    if (!accessToken) return;
-    setActionError(null);
-    setIsActing(true);
-    try {
-      await api.requestOrderEdit(accessToken, params.id, {
-        reason: editReason,
-        comment: editComment || undefined,
-      });
-      setShowEditForm(false);
-      setEditReason("");
-      setEditComment("");
-      load();
-    } catch (err) {
-      setActionError(err instanceof ApiError ? err.message : "Не удалось отправить запрос на изменение");
-    } finally {
-      setIsActing(false);
-    }
-  }
-
   if (isLoading || !user) {
     return (
       <main style={{ padding: 32 }}>
@@ -233,15 +214,42 @@ function OrderDetailContent() {
         actions={
           order && (
             <>
+              {/* the next step first, then what is often done with an order — all right here */}
               {order.status === "DRAFT" && (
                 <button onClick={handleConfirm} disabled={isActing} className="btn pri">
                   Подтвердить
                 </button>
               )}
-              {order.status === "CONFIRMED" && (
-                <button onClick={() => setShowEditForm((v) => !v)} disabled={isActing} className="btn">
-                  Запросить изменение
+              {canShip && can("orders.edit") && (
+                <button
+                  onClick={() => {
+                    setShowShipForm(true);
+                    setTimeout(() => document.getElementById("shipments")?.scrollIntoView({ behavior: "smooth", block: "start" }), 50);
+                  }}
+                  className="btn pri"
+                >
+                  <Truck size={16} aria-hidden /> Отгрузить
                 </button>
+              )}
+              {!finished && order.status !== "CLOSED" && can("orders.edit") && (
+                <button onClick={() => setDialog("edit")} disabled={isActing} className="btn">
+                  <Pencil size={16} aria-hidden /> Изменить
+                </button>
+              )}
+              {can("finance.payment.create") && (
+                <button onClick={() => setDialog("payment")} className="btn">
+                  <Banknote size={16} aria-hidden /> Оплата
+                </button>
+              )}
+              {shipments.length > 0 && (
+                <Link href={`/shipments/${shipments[0].id}/print`} className="btn">
+                  <FileText size={16} aria-hidden /> Накладная
+                </Link>
+              )}
+              {can("orders.create") && (
+                <Link href={`/orders/new?repeat=${order.id}`} className="btn ghost" title="Новый заказ с тем же клиентом, товарами и машиной">
+                  <Repeat size={16} aria-hidden /> Повторить
+                </Link>
               )}
               {(order.status === "DRAFT" || order.status === "CONFIRMED") && (
                 <button onClick={handleCancelClick} disabled={isActing} className="btn danger">
@@ -300,30 +308,28 @@ function OrderDetailContent() {
             </form>
           )}
 
-          {showEditForm && (
-            <form
-              onSubmit={submitEdit}
-              className="card"
-              style={{
-                marginBottom: 24,
-                display: "flex",
-                gap: 12,
-                alignItems: "flex-end",
-                flexWrap: "wrap",
+          {note && <p className="small" style={{ color: "var(--success)", margin: "0 0 14px" }}>{note}</p>}
+          {dialog === "edit" && (
+            <EditOrderDialog
+              order={order}
+              onClose={() => setDialog(null)}
+              onSaved={(message) => {
+                setDialog(null);
+                setNote(message);
+                load();
               }}
-            >
-              <label className="field" style={{ flex: 1, minWidth: 220 }}>
-                <span className="lbl">Причина изменения</span>
-                <input className="input" value={editReason} onChange={(e) => setEditReason(e.target.value)} required />
-              </label>
-              <label className="field" style={{ flex: 1, minWidth: 220 }}>
-                <span className="lbl">Новый комментарий к заказу</span>
-                <input className="input" value={editComment} onChange={(e) => setEditComment(e.target.value)} />
-              </label>
-              <button type="submit" disabled={isActing} className="btn pri">
-                Отправить на согласование
-              </button>
-            </form>
+            />
+          )}
+          {dialog === "payment" && (
+            <PaymentDialog
+              client={{ id: order.client.id, name: order.client.name }}
+              onClose={() => setDialog(null)}
+              onDone={(message) => {
+                setDialog(null);
+                setNote(message);
+                load();
+              }}
+            />
           )}
 
           {actionError && (
@@ -484,7 +490,7 @@ function OrderDetailContent() {
                               <div className="small">{item.product.sku}</div>
                             </td>
                             <td className="num">
-                              {formatQuantity(Number(item.quantity))} {item.unit}
+                              {formatQuantity(Number(item.quantity))} {unitShort(item.unit)}
                             </td>
                             <td className="num">{formatQuantity(shipped)}</td>
                             <td className="num">{formatQuantity(Math.max(Number(item.quantity) - shipped, 0))}</td>
@@ -513,7 +519,7 @@ function OrderDetailContent() {
                 </div>
               </section>
 
-              <section className="panel">
+              <section className="panel" id="shipments">
                 <div className="panel-head">
                   <h2>Отгрузки по этому заказу</h2>
                   <span className="small">· вес с весовой</span>
@@ -554,7 +560,7 @@ function OrderDetailContent() {
                             {item.product.name}
                             <span className="small">
                               {" "}
-                              · осталось {formatQuantity(remaining)} {item.unit}
+                              · осталось {formatQuantity(remaining)} {unitShort(item.unit)}
                             </span>
                           </span>
                           <input
@@ -687,8 +693,11 @@ function OrderDetailContent() {
                   )}
                   {finance.limit !== null && (
                     <span style={{ alignSelf: "flex-start" }}>
+                      {/* the badge reads the same figure as the meter above it */}
                       {finance.available !== null && finance.available < 0 ? (
                         <StatusBadge tone="danger">Лимит превышен на {formatCompact(-finance.available)}</StatusBadge>
+                      ) : limitUsed !== null && limitUsed >= 100 ? (
+                        <StatusBadge tone="danger">Лимит превышен</StatusBadge>
                       ) : limitUsed !== null && limitUsed >= 80 ? (
                         <StatusBadge tone="warning">Лимит почти исчерпан</StatusBadge>
                       ) : (

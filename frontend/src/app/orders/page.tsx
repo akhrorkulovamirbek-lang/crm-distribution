@@ -24,6 +24,7 @@ const QUICK: { label: string; statuses: OrderStatus[] | null }[] = [
   { label: "На согласовании", statuses: ["PENDING_APPROVAL"] },
   { label: "Черновики", statuses: ["DRAFT"] },
   { label: "Закрытые", statuses: ["CLOSED"] },
+  { label: "Отменённые", statuses: ["CANCELLED", "REJECTED"] },
 ];
 
 const PAGE_SIZE = 50;
@@ -34,13 +35,15 @@ type Filters = Partial<Record<ColKey, ColumnFilterValue>>;
 const NUMERIC: ColKey[] = ["tonnes", "price", "amount"];
 const RANGE: ColKey[] = ["tonnes", "price", "amount"];
 
-const weightOf = (unit: string, quantity: number) => {
+/** Tonnes of a line; a bag counts by the weight in the product's name («М400 в мешках 50 кг»). */
+const weightOf = (unit: string, quantity: number, productName: string) => {
   const u = unit.trim().toLowerCase();
   if (u === "т" || u === "тн" || u.startsWith("тонн")) return quantity;
   if (u === "кг" || u.startsWith("килограмм")) return quantity / 1000;
-  return 0;
+  const kg = /(\d+(?:[.,]\d+)?)\s*кг/i.exec(productName);
+  return kg ? (quantity * Number(kg[1].replace(",", "."))) / 1000 : 0;
 };
-const tonnesOf = (o: OrderRecord) => o.items.reduce((sum, i) => sum + weightOf(i.unit, Number(i.quantity)), 0);
+const tonnesOf = (o: OrderRecord) => o.items.reduce((sum, i) => sum + weightOf(i.unit, Number(i.quantity), i.product.name), 0);
 const amountOf = (o: OrderRecord) => o.items.reduce((sum, i) => sum + Number(i.amount), 0);
 /** Price per tonne of the order: its sum over its weight (one grade — just that grade's price). */
 const priceOf = (o: OrderRecord) => {
@@ -185,17 +188,18 @@ export default function OrdersPage() {
   const filtered = Object.keys(filters).length > 0;
 
   const columns: { key: ColKey; label: string }[] = [
+    // the sum and the state right after who and when; the details of the load after
     { key: "number", label: "Заказ" },
     { key: "date", label: "Дата" },
     { key: "client", label: "Клиент" },
-    { key: "manager", label: "Менеджер" },
-    { key: "vehicle", label: "Машина" },
-    { key: "grade", label: "Марка" },
-    { key: "packaging", label: "Упаковка" },
-    { key: "tonnes", label: "Тонн" },
-    { key: "price", label: "Цена за т" },
     { key: "amount", label: "Сумма" },
     { key: "status", label: "Состояние" },
+    { key: "tonnes", label: "Тонн" },
+    { key: "grade", label: "Марка" },
+    { key: "packaging", label: "Упаковка" },
+    { key: "vehicle", label: "Машина" },
+    { key: "price", label: "Цена за т" },
+    { key: "manager", label: "Менеджер" },
   ];
 
   return (
@@ -203,7 +207,7 @@ export default function OrdersPage() {
       <AppHeader
         title="Заказы"
         hint="Нажмите на строку, чтобы открыть заказ. Карандаш — быстро поменять машину, упаковку или объём. Название колонки — выбрать значения, «от / до» и сортировку."
-        actions={<ExportButton type="orders" label="Экспорт в Excel" requires={["orders.export", "orders.view"]} />}
+        actions={<ExportButton type="orders" requires={["orders.export", "orders.view"]} />}
       />
 
       <div className="tabs" role="tablist" aria-label="Статус заказа">
@@ -254,7 +258,7 @@ export default function OrdersPage() {
 
       <section className="panel" aria-label="Список заказов">
         <div style={{ overflowX: "auto" }}>
-          <table className="tight">
+          <table className="tight mobile-cards sticky-first">
             <thead>
               <tr>
                 {columns.map((c) => (
@@ -269,7 +273,7 @@ export default function OrdersPage() {
                     onSort={(dir) => setSort({ key: c.key, dir })}
                   />
                 ))}
-                {canEdit && <th />}
+                {canEdit && <th className="row-actions" aria-label="Действия" />}
               </tr>
             </thead>
             <tbody>
@@ -278,30 +282,38 @@ export default function OrdersPage() {
                 const price = priceOf(o);
                 return (
                   <tr key={o.id} className="click" onClick={() => router.push(`/orders/${o.id}`)}>
-                    <td>
+                    <td data-label="Заказ">
                       <Link href={`/orders/${o.id}`} className="row-link" onClick={(e) => e.stopPropagation()} style={{ fontWeight: 600 }}>
                         {o.orderNumber}
                       </Link>
                     </td>
-                    <td className="small">{dateOf(o)}</td>
-                    <td>
+                    <td data-label="Дата" className="small">{dateOf(o)}</td>
+                    <td data-label="Клиент">
                       {o.client.name}
-                      <div className="small">{o.legalEntity.name}</div>
+                      {o.legalEntity.name.trim().toLowerCase() !== o.client.name.trim().toLowerCase() && <div className="small">{o.legalEntity.name}</div>}
                     </td>
-                    <td>{o.assignedManager.fullName}</td>
-                    <td>{o.vehicleNumber ?? <span className="small">—</span>}</td>
-                    <td>{textOf(o, "grade")}</td>
-                    <td>{o.packaging ? PACKAGING_LABELS[o.packaging] : <span className="small">—</span>}</td>
-                    <td className="num">{formatQuantity(tonnesOf(o))}</td>
-                    <td className="num">{price ? formatMoney(Math.round(price * 100) / 100) : "—"}</td>
-                    <td className="num">
+                    <td data-label="Сумма" className="num">
                       <strong>{formatMoney(amountOf(o))}</strong>
                     </td>
-                    <td>
+                    <td data-label="Состояние">
                       <StatusBadge tone={ORDER_STATUS_TONES[o.status]}>{ORDER_STATUS_LABELS[o.status]}</StatusBadge>
                     </td>
+                    <td data-label="Тонн" className="num">{formatQuantity(tonnesOf(o))}</td>
+                    <td data-label="Марка">{textOf(o, "grade")}</td>
+                    <td data-label="Упаковка">{o.packaging ? PACKAGING_LABELS[o.packaging] : <span className="small">—</span>}</td>
+                    <td data-label="Машина">{o.vehicleNumber ?? <span className="small">—</span>}</td>
+                    <td data-label="Цена за т" className="num">
+                      {new Set(o.items.map((i) => Number(i.price))).size > 1 ? (
+                        <span className="small" title={`в среднем ${formatMoney(Math.round(price))} за т`}>разные</span>
+                      ) : price ? (
+                        formatMoney(Math.round(price))
+                      ) : (
+                        "—"
+                      )}
+                    </td>
+                    <td data-label="Менеджер">{o.assignedManager.fullName}</td>
                     {canEdit && (
-                      <td className="num">
+                      <td data-label="" className="num row-actions">
                         {!finished && (
                           <button
                             type="button"

@@ -3,7 +3,7 @@
 import { useState, type FormEvent } from "react";
 import { useAuth } from "@/lib/auth-context";
 import { api, ApiError, PACKAGING_LABELS, type OrderPackaging, type OrderRecord } from "@/lib/api-client";
-import { formatMoney, formatQuantity } from "@/lib/format";
+import { formatMoney, formatQuantity, unitShort } from "@/lib/format";
 
 /** "Изменить" from the order list. Truck and packaging change at once; a draft's quantities and
  * comment too. On a confirmed order, quantities and comment become a request for approval —
@@ -50,7 +50,7 @@ export function EditOrderDialog({ order, onClose, onSaved }: { order: OrderRecor
   }
 
   return (
-    <div className="modal-backdrop" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
+    <div className="modal-backdrop" onMouseDown={(e) => e.target === e.currentTarget && onClose()} onKeyDown={(e) => e.key === "Escape" && onClose()}>
       <form className="modal card" onSubmit={submit} role="dialog" aria-label={`Изменить заказ ${order.orderNumber}`}>
         <div style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline", gap: 12, marginBottom: 4 }}>
           <h2>Заказ {order.orderNumber}</h2>
@@ -84,7 +84,7 @@ export function EditOrderDialog({ order, onClose, onSaved }: { order: OrderRecor
           <label key={item.id} style={{ display: "flex", alignItems: "center", gap: 12, marginBottom: 8 }}>
             <span style={{ flex: 1 }}>
               {item.product.name}
-              <span className="small"> · {formatMoney(Number(item.price))} за {item.unit}</span>
+              <span className="small"> · {formatMoney(Number(item.price))} за {unitShort(item.unit)}</span>
             </span>
             <input
               className="input"
@@ -97,7 +97,7 @@ export function EditOrderDialog({ order, onClose, onSaved }: { order: OrderRecor
               style={{ width: 120, textAlign: "right" }}
             />
             <span className="small" style={{ width: 50 }}>
-              {item.unit}
+              {unitShort(item.unit)}
             </span>
           </label>
         ))}

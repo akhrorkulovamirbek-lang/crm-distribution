@@ -1009,3 +1009,77 @@ model Expense {
   @@index([organizationId, date])
   @@map("expenses")
 }
+
+/// A client's own price for a product over a period (dealers each get their own, and it changes):
+/// valid from `effectiveFrom` through `validTo` (open-ended when null). On a given day the period
+/// that started last wins. `price` null means "the price list" for that period. Orders take it as
+/// the default line price — the manager can still change a line by hand.
+model ClientPrice {
+  id              String    @id @default(uuid())
+  organizationId  String    @map("organization_id")
+  clientId        String    @map("client_id")
+  productId       String    @map("product_id")
+  price           Decimal?  @db.Decimal(14, 2)
+  effectiveFrom   DateTime  @default(now()) @map("effective_from")
+  validTo         DateTime? @map("valid_to")
+  comment         String?
+  createdByUserId String    @map("created_by_user_id")
+  createdAt       DateTime  @default(now()) @map("created_at")
+
+  @@index([clientId, productId, effectiveFrom])
+  @@map("client_prices")
+}
+
+/// How much a client (a dealer) is expected to take in a month. The fact is counted from
+/// shipments of that month, not stored.
+model SalesPlan {
+  id              String   @id @default(uuid())
+  organizationId  String   @map("organization_id")
+  clientId        String   @map("client_id")
+  /// "2026-11"
+  month           String
+  tonnes          Decimal  @db.Decimal(14, 3)
+  amount          Decimal? @db.Decimal(16, 2)
+  comment         String?
+  updatedByUserId String   @map("updated_by_user_id")
+  updatedAt       DateTime @updatedAt @map("updated_at")
+
+  @@unique([clientId, month])
+  @@index([organizationId, month])
+  @@map("sales_plans")
+}
+
+/// Where money sits: the cash box (наличная касса) or the bank account (расчётный счёт).
+enum CashAccount {
+  CASH
+  BANK
+}
+
+enum CashOperationType {
+  /// What was in the box / on the account when the plant started using the system.
+  OPENING
+  /// Money moved between the box and the account (сдали наличные в банк, сняли со счёта).
+  TRANSFER
+  /// Money in that is not a client's payment (заём, возврат, прочее).
+  INCOME
+}
+
+/// The cash desk's own operations. Everything else the Касса shows is read from where it already
+/// lives: client payments (Payment), supplier payments (SupplierTransaction) and expenses (Expense).
+model CashOperation {
+  id              String            @id @default(uuid())
+  organizationId  String            @map("organization_id")
+  type            CashOperationType
+  /// For a transfer: where the money left from.
+  account         CashAccount
+  /// For a transfer: where it went.
+  toAccount       CashAccount?      @map("to_account")
+  amount          Decimal           @db.Decimal(16, 2)
+  date            DateTime          @default(now())
+  comment         String?
+  createdByUserId String            @map("created_by_user_id")
+  createdAt       DateTime          @default(now()) @map("created_at")
+
+  @@index([organizationId, date])
+  @@map("cash_operations")
+}

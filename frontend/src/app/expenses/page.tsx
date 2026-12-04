@@ -93,16 +93,16 @@ export default function ExpensesPage() {
         }
       />
 
-      <div className="toolbar">
-        <label className="small" style={{ display: "flex", gap: 6, alignItems: "center" }}>
-          С
-          <input className="input" type="date" value={period.from} onChange={(e) => setPeriod({ ...period, from: e.target.value })} style={{ width: 160 }} />
+      <div className="toolbar" style={{ alignItems: "flex-end" }}>
+        <label className="field" style={{ flex: "0 1 170px" }}>
+          <span className="lbl">С</span>
+          <input className="input" type="date" value={period.from} onChange={(e) => setPeriod({ ...period, from: e.target.value })} />
         </label>
-        <label className="small" style={{ display: "flex", gap: 6, alignItems: "center" }}>
-          по
-          <input className="input" type="date" value={period.to} onChange={(e) => setPeriod({ ...period, to: e.target.value })} style={{ width: 160 }} />
+        <label className="field" style={{ flex: "0 1 170px" }}>
+          <span className="lbl">По</span>
+          <input className="input" type="date" value={period.to} onChange={(e) => setPeriod({ ...period, to: e.target.value })} />
         </label>
-        {!period.from && !period.to && <span className="small">показан текущий месяц</span>}
+        {!period.from && !period.to && <span className="small" style={{ paddingBottom: 11 }}>показан текущий месяц</span>}
       </div>
 
       {showForm && (

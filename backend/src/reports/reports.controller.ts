@@ -29,18 +29,19 @@ export class ReportsController {
     @Query('to') to: string | undefined,
     @Query('groupBy') groupBy: string | undefined,
     @Query('clientId') clientId: string | undefined,
+    @Query('supplierId') supplierId: string | undefined,
     @Query('format') format: string | undefined,
     @Res({ passthrough: true }) res: Response,
   ) {
     if (format === 'xlsx') {
-      const custom = await this.reportsService.customWorkbook(user, key, { from, to, groupBy, clientId });
+      const custom = await this.reportsService.customWorkbook(user, key, { from, to, groupBy, clientId, supplierId });
       if (custom) {
         res.set({ 'Content-Type': MIME_TYPES.xlsx, 'Content-Disposition': attachmentDisposition(custom.fileName) });
         return new StreamableFile(custom.buffer);
       }
     }
 
-    const result = await this.reportsService.run(user, key, { from, to, groupBy, clientId });
+    const result = await this.reportsService.run(user, key, { from, to, groupBy, clientId, supplierId });
     if (!format || format === 'json') return result;
 
     const parsedFormat = parseFormat(format);

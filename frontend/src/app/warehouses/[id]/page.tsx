@@ -1,5 +1,7 @@
 "use client";
 
+import { unitShort } from "@/lib/format";
+
 import { Suspense, useCallback, useEffect, useState, type FormEvent } from "react";
 import { useParams, useRouter } from "next/navigation";
 import { useAuth } from "@/lib/auth-context";
@@ -199,7 +201,7 @@ function WarehouseDetailContent() {
                 {stocks.map((s) => (
                   <tr key={s.id} style={{ borderBottom: "1px solid var(--border)" }}>
                     <td style={cellStyle}>
-                      {s.product.name} ({s.product.unit})
+                      {s.product.name} ({unitShort(s.product.unit)})
                     </td>
                     <td style={cellStyle}>{s.quantityOnHand}</td>
                     <td style={cellStyle}>{s.quantityReserved}</td>

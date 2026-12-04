@@ -2,12 +2,13 @@
 
 import { useCallback, useEffect, useState, type FormEvent } from "react";
 import Link from "next/link";
+import { Maximize } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useAuth } from "@/lib/auth-context";
 import { api, ApiError, PACKAGING_LABELS, type WeighingOrderLine, type WeighingRecord } from "@/lib/api-client";
 import { AppHeader } from "@/components/app-header";
 import { StatusBadge } from "@/components/status-badge";
-import { formatDateTime, formatMoney, formatQuantity } from "@/lib/format";
+import { formatDateTime, formatMoney, formatQuantity, unitShort } from "@/lib/format";
 
 const tonnes = (value: string | number | null) => (value === null ? "—" : `${formatQuantity(Number(value))} т`);
 const time = (iso: string) => new Date(iso).toLocaleTimeString("ru-RU", { hour: "2-digit", minute: "2-digit" });
@@ -36,8 +37,8 @@ export default function WeighingPage() {
       .listWeighings(accessToken)
       .then(setWeighings)
       .catch((err) => setError(err instanceof ApiError ? err.message : "Ошибка загрузки"));
-    if (canArrive || canWeigh) api.listWeighingOrderLines(accessToken).then(setLines).catch(() => undefined);
-  }, [accessToken, canArrive, canWeigh]);
+    api.listWeighingOrderLines(accessToken).then(setLines).catch(() => undefined);
+  }, [accessToken]);
 
   useEffect(load, [load]);
 
@@ -69,6 +70,19 @@ export default function WeighingPage() {
         title="Весовая"
         subtitle={`На парковке: ${queued.length} · на погрузке: ${loading.length} · отгружено за сутки: ${formatQuantity(shippedTonnes)} т`}
         hint="Три шага: машина приехала → взвесили пустую и отправили на погрузку → взвесили гружёную и распечатали накладную. Если у клиента долг или превышен лимит, машина ждёт на парковке, пока клиент не оплатит или руководство не разрешит."
+        actions={
+          <button
+            type="button"
+            className="btn"
+            onClick={() => {
+              // the monitor at the scale: the whole screen for the queue and the weights
+              if (document.fullscreenElement) void document.exitFullscreen();
+              else void document.documentElement.requestFullscreen?.();
+            }}
+          >
+            <Maximize size={16} aria-hidden /> Во весь экран
+          </button>
+        }
       />
 
       {error && <p className="neg">{error}</p>}
@@ -86,26 +100,10 @@ export default function WeighingPage() {
             На парковке никого нет.
           </p>
         ) : (
-          <div style={{ overflowX: "auto" }}>
-          <table className="tight">
-            <thead>
-              <tr>
-                <th>№</th>
-                <th>Машина</th>
-                <th>Клиент</th>
-                <th>Товар</th>
-                <th className="num">Грузить</th>
-                <th>Ждёт с</th>
-                <th>Оплата</th>
-                {(canWeigh || canRelease || canArrive) && <th />}
-              </tr>
-            </thead>
-            <tbody>
-              {queued.map((w, index) => (
-                <QueueRow key={w.id} weighing={w} place={index + 1} line={lineOf(w)} rights={{ canWeigh, canRelease, canArrive }} onChanged={load} />
-              ))}
-            </tbody>
-          </table>
+          <div className="queue-grid">
+            {queued.map((w, index) => (
+              <QueueCard key={w.id} weighing={w} place={index + 1} line={lineOf(w)} rights={{ canWeigh, canRelease, canArrive }} onChanged={load} />
+            ))}
           </div>
         )}
       </section>
@@ -271,9 +269,11 @@ function WaitingRow({ line, onSite, canArrive, onChanged }: { line: WeighingOrde
       </td>
       <td className="num">
         <strong>{formatQuantity(line.remainingTonnes)} т</strong>
-        <div className="small">
-          из {formatQuantity(line.ordered)} {line.unit}
-        </div>
+        {line.unit.trim().toLowerCase() !== "тонна" && line.unit.trim().toLowerCase() !== "т" && (
+          <div className="small">
+            из {formatQuantity(line.ordered)} {unitShort(line.unit)}
+          </div>
+        )}
       </td>
       <td className="num">
         {canArrive && (
@@ -310,7 +310,7 @@ function PaymentBadge({ weighing }: { weighing: WeighingRecord }) {
 
 /** A truck on the parking lot. It never leaves on its own: it waits for its turn and — if the
  * client owes money or is over the limit — for the payment or management's permission. */
-function QueueRow({
+function QueueCard({
   weighing,
   place,
   line,
@@ -353,86 +353,86 @@ function QueueRow({
   }
 
   return (
-    <tr>
-      <td>
-        <strong>{place}</strong>
-      </td>
-      <td>
-        <strong style={{ fontSize: 17 }}>{weighing.vehicleNumber}</strong>
-      </td>
-      <td style={{ whiteSpace: "normal" }}>
-        {weighing.order.client.name}
-        <div className="small">{weighing.order.orderNumber}</div>
-      </td>
-      <td>
-        <ProductLine weighing={weighing} />
-      </td>
-      <td className="num">{line ? `${formatQuantity(line.remainingTonnes)} т` : "—"}</td>
-      <td>{time(weighing.arrivedAt)}</td>
-      <td>
-        <PaymentBadge weighing={weighing} />
-      </td>
-      {(rights.canWeigh || rights.canRelease || rights.canArrive) && (
-        <td>
-          {mode === "release" && (
-            <form onSubmit={release} style={{ display: "flex", gap: 6, alignItems: "center" }}>
-              <input className="input" value={text} onChange={(e) => setText(e.target.value)} maxLength={500} placeholder="Почему (необязательно)" autoFocus style={{ width: 190 }} />
-              <button type="submit" disabled={isSaving} className="btn sm pri">
-                Разрешить
-              </button>
-              <button type="button" onClick={() => setMode("weigh")} className="btn sm ghost">
-                Назад
+    <div className={`queue-card${blocked ? " blocked" : ""}`}>
+      <div className="queue-top">
+        <span className="queue-place">{place}</span>
+        <span className="plate">{weighing.vehicleNumber}</span>
+        <span className="small" style={{ marginLeft: "auto" }}>
+          с {time(weighing.arrivedAt)}
+        </span>
+        {/* away from «На погрузку», small and grey: a stray touch must not take a truck out of the line */}
+        {rights.canArrive && mode === "weigh" && (
+          <button type="button" onClick={() => setMode("remove")} className="queue-mistake" title="Машину отметили по ошибке — убрать из очереди">
+            не та машина?
+          </button>
+        )}
+      </div>
+      <div>
+        <strong>{weighing.order.client.name}</strong>
+        <div className="small">
+          <ProductLine weighing={weighing} /> · {weighing.order.orderNumber}
+          {line ? ` · грузить ${formatQuantity(line.remainingTonnes)} т` : ""}
+        </div>
+      </div>
+      <PaymentBadge weighing={weighing} />
+
+      {mode === "release" && (
+        <form onSubmit={release} className="queue-actions">
+          <input className="input" value={text} onChange={(e) => setText(e.target.value)} maxLength={500} placeholder="Почему разрешаем (необязательно)" autoFocus />
+          <button type="submit" disabled={isSaving} className="btn pri">
+            Разрешить
+          </button>
+          <button type="button" onClick={() => setMode("weigh")} className="btn ghost">
+            Назад
+          </button>
+        </form>
+      )}
+      {mode === "remove" && (
+        <form onSubmit={remove} className="queue-actions">
+          <input className="input" value={text} onChange={(e) => setText(e.target.value)} required maxLength={500} placeholder="Что не так" autoFocus />
+          <button type="submit" disabled={isSaving} className="btn danger">
+            Убрать
+          </button>
+          <button type="button" onClick={() => setMode("weigh")} className="btn ghost">
+            Назад
+          </button>
+        </form>
+      )}
+      {mode === "weigh" && (
+        <>
+          {rights.canWeigh && (
+            <form onSubmit={weigh} className="queue-actions">
+              <label className="queue-weight">
+                <span className="lbl">{blocked ? "Ждёт оплату" : "Вес пустой машины, т"}</span>
+              <input
+                className="input big"
+                type="number"
+                inputMode="decimal"
+                min="0.001"
+                step="0.001"
+                value={tare}
+                onChange={(e) => setTare(e.target.value)}
+                required
+                disabled={blocked}
+                placeholder="0,000"
+              />
+              </label>
+              <button type="submit" disabled={isSaving || blocked} className="btn pri" title={blocked ? "Ждёт оплату или разрешение руководства" : undefined}>
+                На погрузку
               </button>
             </form>
           )}
-          {mode === "remove" && (
-            <form onSubmit={remove} style={{ display: "flex", gap: 6, alignItems: "center" }}>
-              <input className="input" value={text} onChange={(e) => setText(e.target.value)} required maxLength={500} placeholder="Что не так" autoFocus style={{ width: 170 }} />
-              <button type="submit" disabled={isSaving} className="btn sm danger">
-                Убрать
+          {rights.canRelease && blocked && (
+            <div style={{ display: "flex", gap: 8 }}>
+              <button type="button" onClick={() => setMode("release")} className="btn">
+                Разрешить погрузку
               </button>
-              <button type="button" onClick={() => setMode("weigh")} className="btn sm ghost">
-                Назад
-              </button>
-            </form>
-          )}
-          {mode === "weigh" && (
-            <div style={{ display: "flex", gap: 6, alignItems: "center" }}>
-              {rights.canWeigh && (
-                <form onSubmit={weigh} style={{ display: "flex", gap: 6, alignItems: "center" }}>
-                  <input
-                    className="input"
-                    type="number"
-                    min="0.001"
-                    step="0.001"
-                    value={tare}
-                    onChange={(e) => setTare(e.target.value)}
-                    required
-                    disabled={blocked}
-                    placeholder={blocked ? "—" : "Вес пустой, т"}
-                    style={{ width: 130 }}
-                  />
-                  <button type="submit" disabled={isSaving || blocked} className="btn pri" title={blocked ? "Ждёт оплату или разрешение руководства" : undefined}>
-                    На погрузку
-                  </button>
-                </form>
-              )}
-              {rights.canRelease && blocked && (
-                <button type="button" onClick={() => setMode("release")} className="btn sm">
-                  Разрешить погрузку
-                </button>
-              )}
-              {rights.canArrive && (
-                <button type="button" onClick={() => setMode("remove")} className="btn sm ghost" title="Машину отметили по ошибке">
-                  Ошибка
-                </button>
-              )}
             </div>
           )}
-          {error && <div className="small neg" style={{ whiteSpace: "normal", marginTop: 6 }}>{error}</div>}
-        </td>
+        </>
       )}
-    </tr>
+      {error && <div className="small neg">{error}</div>}
+    </div>
   );
 }
 

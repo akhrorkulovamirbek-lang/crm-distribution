@@ -903,6 +903,75 @@ export interface ExpenseRecord {
   comment: string | null;
 }
 
+/** A product on sale with the price-list price and the client's own one (null — price list). */
+export interface ClientPriceRow {
+  productId: string;
+  name: string;
+  sku: string;
+  unit: string;
+  listPrice: number | null;
+  clientPrice: number | null;
+  since: string | null;
+}
+
+/** One month of a client's sales plan with what was actually shipped. */
+export interface SalesPlanRow {
+  month: string;
+  planTonnes: number | null;
+  planAmount: number | null;
+  comment: string | null;
+  factTonnes: number;
+  factAmount: number;
+  percent: number | null;
+}
+
+/** The day's price table: clients × products with the price in force now. */
+export interface DayPriceTable {
+  today: string;
+  products: { id: string; name: string; listPrice: number | null; listSince: string | null }[];
+  clients: { id: string; name: string; clientType: ClientType | null; prices: Record<string, { price: number | null; since: string } | null> }[];
+}
+
+/** One client's price for one product over a period. */
+export interface ClientPricePeriod {
+  id: string;
+  clientId: string;
+  clientName: string;
+  productId: string;
+  productName: string;
+  unit: string;
+  /** null — the price list for this period */
+  price: number | null;
+  from: string;
+  to: string | null;
+  comment: string | null;
+  state: "active" | "future" | "past";
+}
+
+export type CashAccountKind = "CASH" | "BANK";
+
+export interface CashLine {
+  key: string;
+  date: string;
+  account: CashAccountKind;
+  kind: "client_payment" | "supplier_payment" | "expense" | "opening" | "income" | "transfer_out" | "transfer_in";
+  title: string;
+  counterparty: string;
+  /** + in, − out */
+  amount: number;
+  comment: string | null;
+  operationId: string | null;
+  href: string | null;
+  balanceAfter: number;
+}
+
+export interface CashBook {
+  period: { from: string; to: string };
+  balances: Record<CashAccountKind, number>;
+  periodTotals: Record<CashAccountKind, { opening: number; in: number; out: number; closing: number }>;
+  rows: CashLine[];
+}
+
 export interface ReportListEntry {
   key: string;
   title: string;
@@ -935,6 +1004,7 @@ export interface ReportParams {
   to?: string;
   groupBy?: string;
   clientId?: string;
+  supplierId?: string;
 }
 
 export type FileFormat = "xlsx" | "csv";
@@ -1122,8 +1192,33 @@ export const api = {
   createClient: (accessToken: string, input: CreateClientInput) =>
     request<ClientRecord>("/clients", { method: "POST", body: JSON.stringify(input) }, accessToken),
 
-  updateClient: (accessToken: string, id: string, input: Partial<CreateClientInput>) =>
+  updateClient: (accessToken: string, id: string, input: Partial<CreateClientInput> & { status?: ClientStatus }) =>
     request<ClientRecord>(`/clients/${id}`, { method: "PATCH", body: JSON.stringify(input) }, accessToken),
+
+  getClientPrices: (accessToken: string, clientId: string) => request<ClientPriceRow[]>(`/clients/${clientId}/prices`, {}, accessToken),
+
+  setClientPrice: (accessToken: string, clientId: string, productId: string, price: number | null) =>
+    request<unknown>(`/clients/${clientId}/prices`, { method: "POST", body: JSON.stringify({ productId, price }) }, accessToken),
+
+  listClientPricePeriods: (accessToken: string, filters: { clientId?: string; productId?: string } = {}) =>
+    request<ClientPricePeriod[]>(`/client-prices${toQuery(filters)}`, {}, accessToken),
+
+  /** One price, one product, several clients, over a period (`to` omitted — until changed). */
+  setClientPrices: (
+    accessToken: string,
+    input: { clientIds: string[]; productId: string; price: number | null; from: string; to?: string; comment?: string },
+  ) => request<{ created: number }>("/client-prices", { method: "POST", body: JSON.stringify(input) }, accessToken),
+
+  getDayPriceTable: (accessToken: string) => request<DayPriceTable>("/client-prices/today", {}, accessToken),
+  setDayClientPrices: (accessToken: string, items: { clientId: string; productId: string; price: number | null }[]) =>
+    request<{ saved: number }>("/client-prices/today", { method: "POST", body: JSON.stringify({ items }) }, accessToken),
+  deleteClientPricePeriod: (accessToken: string, id: string) => request<{ ok: boolean }>(`/client-prices/${id}`, { method: "DELETE" }, accessToken),
+
+  getClientPlans: (accessToken: string, clientId: string, months = 6) =>
+    request<SalesPlanRow[]>(`/clients/${clientId}/plans?months=${months}`, {}, accessToken),
+
+  setClientPlan: (accessToken: string, clientId: string, month: string, input: { tonnes: number; amount?: number | null; comment?: string }) =>
+    request<unknown>(`/clients/${clientId}/plans/${month}`, { method: "PUT", body: JSON.stringify(input) }, accessToken),
 
   archiveClient: (accessToken: string, id: string) =>
     request<ClientRecord>(`/clients/${id}/archive`, { method: "POST" }, accessToken),
@@ -1391,6 +1486,15 @@ export const api = {
     ),
 
   getDashboard: (accessToken: string) => request<DashboardData>("/dashboard", {}, accessToken),
+
+  getCashBook: (accessToken: string, from?: string, to?: string) => request<CashBook>(`/cash${toQuery({ from, to })}`, {}, accessToken),
+
+  createCashOperation: (
+    accessToken: string,
+    input: { type: "OPENING" | "TRANSFER" | "INCOME"; account: CashAccountKind; amount: number; date?: string; comment?: string },
+  ) => request<unknown>("/cash/operations", { method: "POST", body: JSON.stringify(input) }, accessToken),
+
+  deleteCashOperation: (accessToken: string, id: string) => request<unknown>(`/cash/operations/${id}`, { method: "DELETE" }, accessToken),
 
   getOverview: (accessToken: string, from?: string, to?: string) =>
     request<OverviewData>(`/dashboard/overview${toQuery({ from, to })}`, {}, accessToken),

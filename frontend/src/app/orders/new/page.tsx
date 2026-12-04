@@ -1,8 +1,8 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { Suspense, useEffect, useState } from "react";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
+import { useRouter, useSearchParams } from "next/navigation";
 import { useAuth } from "@/lib/auth-context";
 import {
   api,
@@ -14,11 +14,13 @@ import {
   type StockRecord,
   type WarehouseRecord,
   PACKAGING_LABELS,
+  type OrderRecord,
   type OrderPackaging,
 } from "@/lib/api-client";
 import { AppHeader } from "@/components/app-header";
 import { StatusBadge } from "@/components/status-badge";
-import { formatMoney, formatQuantity } from "@/lib/format";
+import { formatMoney, formatQuantity, unitShort } from "@/lib/format";
+import { byGrade, gradeOf, isBagProduct } from "@/lib/grades";
 
 interface DraftItem {
   productId: string;
@@ -33,14 +35,28 @@ const PREVIEW_DEBOUNCE_MS = 300;
 const errorText = (err: unknown, fallback: string) => (err instanceof ApiError ? err.message : fallback);
 
 export default function NewOrderPage() {
+  return (
+    <Suspense fallback={<p style={{ padding: 32 }}>Загрузка...</p>}>
+      <NewOrderForm />
+    </Suspense>
+  );
+}
+
+function NewOrderForm() {
   const { user, accessToken, isLoading } = useAuth();
   const router = useRouter();
+  // "Новый заказ" from a client's card or list row comes with the client already chosen
+  const params = useSearchParams();
+  const presetClientId = params.get("clientId") ?? "";
+  // "Повторить заказ": the same client, legal entity, warehouse, goods, truck and packaging
+  const repeatId = params.get("repeat") ?? "";
+  const [repeatOf, setRepeatOf] = useState<OrderRecord | null>(null);
 
   const [clients, setClients] = useState<ClientRecord[]>([]);
   const [warehouses, setWarehouses] = useState<WarehouseRecord[]>([]);
   const [products, setProducts] = useState<ProductRecord[]>([]);
 
-  const [clientId, setClientId] = useState("");
+  const [clientId, setClientId] = useState(presetClientId);
   const [client, setClient] = useState<ClientRecord | null>(null);
   const [outlets, setOutlets] = useState<OutletRecord[]>([]);
   const [legalEntityId, setLegalEntityId] = useState("");
@@ -54,6 +70,7 @@ export default function NewOrderPage() {
   const [comment, setComment] = useState("");
   const [vehicleNumber, setVehicleNumber] = useState("");
   const [packaging, setPackaging] = useState<OrderPackaging | "">("");
+  const [clientQuery, setClientQuery] = useState<string | null>(null);
   const [knownVehicles, setKnownVehicles] = useState<{
     clientId: string;
     numbers: string[];
@@ -76,11 +93,26 @@ export default function NewOrderPage() {
   }, [isLoading, user, router]);
 
   useEffect(() => {
+    if (!accessToken || !repeatId) return;
+    api
+      .getOrder(accessToken, repeatId)
+      .then((o) => {
+        setRepeatOf(o);
+        setClientId(o.clientId);
+        setWarehouseId(o.warehouseId);
+        setItems(o.items.map((i) => ({ productId: i.productId, quantity: String(Number(i.quantity)), price: "" })));
+        setVehicleNumber(o.vehicleNumber ?? "");
+        setPackaging(o.packaging ?? "");
+      })
+      .catch(() => undefined);
+  }, [accessToken, repeatId]);
+
+  useEffect(() => {
     if (!accessToken) return;
     // a dealer's own customers buy through the dealer — the order goes on the dealer
     api
       .listClients(accessToken, { status: "ACTIVE" })
-      .then((list) => setClients(list.filter((c) => !c.dealerId)))
+      .then((list) => setClients(list.filter((c) => !c.dealerId).sort((a, b) => a.name.localeCompare(b.name, "ru"))))
       .catch(() => undefined);
     api
       .listWarehouses(accessToken)
@@ -92,6 +124,23 @@ export default function NewOrderPage() {
       .catch(() => undefined);
   }, [accessToken]);
 
+  // the chosen client's own prices (dealers each get theirs) — the default for every line
+  const [clientPrices, setClientPrices] = useState<{
+    clientId: string;
+    byProduct: Map<string, number>;
+  } | null>(null);
+  useEffect(() => {
+    if (!accessToken || !clientId) return;
+    api
+      .getClientPrices(accessToken, clientId)
+      .then((rows) =>
+        setClientPrices({
+          clientId,
+          byProduct: new Map(rows.filter((r) => r.clientPrice !== null).map((r) => [r.productId, r.clientPrice!])),
+        }),
+      )
+      .catch(() => undefined);
+  }, [accessToken, clientId]);
 
   // the chosen client's legal entities and outlets
   useEffect(() => {
@@ -103,7 +152,8 @@ export default function NewOrderPage() {
         if (cancelled) return;
         setClient(loaded);
         // one legal entity = nothing to choose
-        setLegalEntityId(loaded.legalEntities?.length === 1 ? loaded.legalEntities[0].id : "");
+        const repeatedEntity = repeatOf?.clientId === loaded.id ? repeatOf.legalEntityId : null;
+        setLegalEntityId(repeatedEntity ?? (loaded.legalEntities?.length === 1 ? loaded.legalEntities[0].id : ""));
       })
       .catch(() => undefined);
     api
@@ -113,7 +163,7 @@ export default function NewOrderPage() {
     return () => {
       cancelled = true;
     };
-  }, [accessToken, clientId]);
+  }, [accessToken, clientId, repeatOf]);
 
   // what is on the chosen warehouse (needs the warehouse permission; without it the column is empty)
   useEffect(() => {
@@ -185,10 +235,32 @@ export default function NewOrderPage() {
   const productById = new Map(products.map((p) => [p.id, p]));
   const availableByProduct = stocks?.warehouseId === warehouseId ? new Map(stocks.rows.map((s) => [s.productId, Number(s.quantityAvailable)])) : null;
 
+  // a bag product («… 50 кг», «в мешках») is loaded in bags, a «навал» product in bulk — the order can't say otherwise
+  // every grade is two products — россыпью and в мешках — so the product says how it is loaded
+  const packagingOf = (name: string): OrderPackaging => (isBagProduct(name) ? "BAG" : "BULK");
+  /** Same grade in the other packaging, if the plant sells it that way. */
+  const twinOf = (productId: string, to: OrderPackaging) => {
+    const p = productById.get(productId);
+    if (!p || packagingOf(p.name) === to) return productId;
+    return products.find((x) => x.id !== p.id && gradeOf(x.name) === gradeOf(p.name) && packagingOf(x.name) === to)?.id ?? productId;
+  };
+  function choosePackaging(value: OrderPackaging) {
+    setPackaging(value);
+    // switch the lines to that packaging — its own product, stock and price
+    setItems((prev) => prev.map((i) => (i.productId && twinOf(i.productId, value) !== i.productId ? { ...i, productId: twinOf(i.productId, value), price: "" } : i)));
+  }
+  const chosenPackagings = new Set(items.map((i) => productById.get(i.productId)).filter((p) => !!p).map((p) => packagingOf(p!.name)));
+  const forcedPackaging: OrderPackaging | null = chosenPackagings.size === 1 ? ([...chosenPackagings][0] ?? null) : null;
+  const effectivePackaging: OrderPackaging | "" = forcedPackaging ?? packaging;
+  const clientText = clientQuery ?? clients.find((c) => c.id === clientId)?.name ?? "";
+
   const rows = items.map((item) => {
     const product = productById.get(item.productId);
     const quantity = Number(item.quantity) || 0;
-    const listPrice = product?.prices[0] ? Number(product.prices[0].price) : null;
+    const priceList = product?.prices[0] ? Number(product.prices[0].price) : null;
+    const ownPrice = product && clientPrices?.clientId === clientId ? (clientPrices.byProduct.get(product.id) ?? null) : null;
+    // what the line costs unless the manager types another price: the client's own, else the price list
+    const listPrice = ownPrice ?? priceList;
     const price = Number(item.price) > 0 ? Number(item.price) : listPrice;
     const available = product && availableByProduct ? (availableByProduct.get(product.id) ?? 0) : null;
     return {
@@ -197,6 +269,8 @@ export default function NewOrderPage() {
       quantity,
       price,
       listPrice,
+      priceList,
+      ownPrice,
       available,
       sum: price !== null ? price * quantity : null,
       short: available !== null && quantity > available,
@@ -224,7 +298,7 @@ export default function NewOrderPage() {
         outletId: outletId || undefined,
         comment: comment.trim() || undefined,
         vehicleNumber: vehicleNumber.trim() || undefined,
-        packaging: packaging || undefined,
+        packaging: effectivePackaging || undefined,
         items: filledItems,
       });
       // confirming is what reserves the goods — or, over the limit, sends the order for approval
@@ -258,16 +332,24 @@ export default function NewOrderPage() {
             <div className="grid3">
               <label className="field">
                 <span className="lbl">Клиент</span>
-                <select className="input" value={clientId} onChange={(e) => changeClient(e.target.value)}>
-                  <option value="" disabled>
-                    Выберите клиента
-                  </option>
+                <input
+                  className="input"
+                  list="order-clients"
+                  placeholder="Начните печатать название"
+                  value={clientText}
+                  onChange={(e) => {
+                    const text = e.target.value;
+                    setClientQuery(text);
+                    const found = clients.find((c) => c.name.trim().toLowerCase() === text.trim().toLowerCase());
+                    if (found && found.id !== clientId) changeClient(found.id);
+                    if (!found && clientId) changeClient("");
+                  }}
+                />
+                <datalist id="order-clients">
                   {clients.map((c) => (
-                    <option key={c.id} value={c.id}>
-                      {c.name}
-                    </option>
+                    <option key={c.id} value={c.name} />
                   ))}
-                </select>
+                </datalist>
               </label>
               <label className="field">
                 <span className="lbl">Юридическое лицо</span>
@@ -294,6 +376,11 @@ export default function NewOrderPage() {
                 </select>
               </label>
             </div>
+            {!clientId && (
+              <p className="small" style={{ marginTop: 10 }}>
+                {clientText ? "Такого клиента нет — выберите из подсказок. " : ""}Клиенты дилера заказывают через дилера — выберите дилера.
+              </p>
+            )}
             {clientId && client && legalEntities.length === 0 && (
               <p className="small neg" style={{ marginTop: 12 }}>
                 Заказ оформляется на юрлицо. Сначала добавьте его в <Link href={`/clients/${clientId}`}>карточке клиента</Link>.
@@ -354,7 +441,7 @@ export default function NewOrderPage() {
                           <option value="" disabled>
                             Выберите товар
                           </option>
-                          {products.map((p) => (
+                          {byGrade(products).flatMap((g) => g.items.map((x) => x.product)).map((p) => (
                             <option key={p.id} value={p.id}>
                               {p.name} ({p.sku})
                             </option>
@@ -364,7 +451,7 @@ export default function NewOrderPage() {
                       <td>
                         {row.product && row.available !== null ? (
                           <span className={row.short || row.available === 0 ? "stock-low" : "stock-ok"}>
-                            {formatQuantity(row.available)} {row.product.unit}
+                            {formatQuantity(row.available)} {unitShort(row.product.unit)}
                           </span>
                         ) : (
                           <span className="small">{warehouseId ? "—" : "выберите склад"}</span>
@@ -396,9 +483,15 @@ export default function NewOrderPage() {
                               aria-label={`Цена, строка ${index + 1}`}
                               style={{ width: 120, textAlign: "right" }}
                             />
+                            {row.ownPrice !== null && row.price === row.ownPrice && (
+                              <div className="small" style={{ color: "var(--accent-ink)" }}>
+                                цена клиента
+                                {row.priceList !== null ? ` (прайс ${formatMoney(row.priceList)})` : ""}
+                              </div>
+                            )}
                             {row.listPrice !== null && row.price !== row.listPrice && (
                               <div className="small">
-                                по прайсу {formatMoney(row.listPrice)}
+                                {row.ownPrice !== null ? "цена клиента" : "по прайсу"} {formatMoney(row.listPrice)}
                               </div>
                             )}
                           </>
@@ -430,7 +523,7 @@ export default function NewOrderPage() {
               .filter((row) => row.short && row.product)
               .map((row) => (
                 <p key={row.product!.id} className="small neg" style={{ marginTop: 8 }}>
-                  «{row.product!.name}»: на складе доступно только {formatQuantity(row.available ?? 0)} {row.product!.unit}. Уменьшите количество — заказать больше, чем есть,
+                  «{row.product!.name}»: на складе доступно только {formatQuantity(row.available ?? 0)} {unitShort(row.product!.unit)}. Уменьшите количество — заказать больше, чем есть,
                   нельзя.
                 </p>
               ))}
@@ -439,11 +532,18 @@ export default function NewOrderPage() {
               <span className="lbl">Упаковка — как грузить</span>
               <div style={{ display: "flex", gap: 8 }}>
                 {(Object.keys(PACKAGING_LABELS) as OrderPackaging[]).map((value) => (
-                  <button key={value} type="button" className="chip" aria-pressed={packaging === value} onClick={() => setPackaging(packaging === value ? "" : value)}>
+                  <button
+                    key={value}
+                    type="button"
+                    className="chip"
+                    aria-pressed={effectivePackaging === value}
+                    onClick={() => choosePackaging(value)}
+                  >
                     {PACKAGING_LABELS[value]}
                   </button>
                 ))}
               </div>
+              <span className="small">Цена у россыпи и мешков своя — при смене упаковки товар и цена в заказе меняются сами.</span>
             </div>
           </section>
 

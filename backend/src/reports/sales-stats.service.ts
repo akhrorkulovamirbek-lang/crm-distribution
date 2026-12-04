@@ -4,6 +4,7 @@ import { buildScopeWhere } from '../permissions/permission-scope.helper.js';
 import { Prisma } from '../generated/prisma/client.js';
 import type { AuthenticatedUser } from '../auth/strategies/jwt.strategy.js';
 import { dayKey, type Period } from '../common/period.js';
+import { tonnesOf } from '../common/units.js';
 
 const ORDER_SCOPE_FIELDS = { ownerField: 'assignedManagerId', regionField: 'regionId' } as const;
 
@@ -42,13 +43,6 @@ export interface ManagerDay {
   shippedTonnes: Prisma.Decimal;
 }
 
-/** Quantity in `unit` → tonnes; zero for products not sold by weight (bags, pieces). */
-function toTonnes(quantity: Prisma.Decimal, unit: string): Prisma.Decimal {
-  const u = unit.trim().toLowerCase();
-  if (u === 'т' || u === 'тн' || u.startsWith('тонн')) return quantity;
-  if (u === 'кг' || u.startsWith('килограмм')) return quantity.div(1000);
-  return new Prisma.Decimal(0);
-}
 
 const NAMED = { select: { id: true, name: true } } as const;
 const MANAGER = { select: { id: true, fullName: true } } as const;
@@ -161,14 +155,14 @@ export class SalesStatsService {
     };
     const orders = await this.prisma.order.findMany({
       where: { ...orderWhere, status: { in: [...SALES_STATUSES] }, createdAt: { gte: period.from, lte: period.to } },
-      select: { createdAt: true, assignedManager: MANAGER, items: { select: { amount: true, quantity: true, unit: true } } },
+      select: { createdAt: true, assignedManager: MANAGER, items: { select: { amount: true, quantity: true, unit: true, product: { select: { name: true } } } } },
     });
     const shipments = await this.prisma.shipment.findMany({
       where: { order: orderWhere, shippedAt: { gte: period.from, lte: period.to } },
       select: {
         shippedAt: true,
         order: { select: { assignedManager: MANAGER } },
-        items: { select: { quantity: true, orderItem: { select: { price: true, unit: true } } } },
+        items: { select: { quantity: true, orderItem: { select: { price: true, unit: true, product: { select: { name: true } } } } } },
       },
     });
 
@@ -190,14 +184,14 @@ export class SalesStatsService {
       target.orders += 1;
       for (const item of order.items) {
         target.ordered = target.ordered.add(item.amount);
-        target.orderedTonnes = target.orderedTonnes.add(toTonnes(item.quantity, item.unit));
+        target.orderedTonnes = target.orderedTonnes.add(tonnesOf(item.quantity, item.unit, item.product.name));
       }
     }
     for (const shipment of shipments) {
       const target = row(shipment.shippedAt, shipment.order.assignedManager);
       for (const item of shipment.items) {
         target.shipped = target.shipped.add(item.orderItem.price.mul(item.quantity));
-        target.shippedTonnes = target.shippedTonnes.add(toTonnes(item.quantity, item.orderItem.unit));
+        target.shippedTonnes = target.shippedTonnes.add(tonnesOf(item.quantity, item.orderItem.unit, item.orderItem.product.name));
       }
     }
     return [...rows.values()];

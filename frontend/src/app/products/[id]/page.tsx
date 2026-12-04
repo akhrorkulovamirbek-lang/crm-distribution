@@ -5,7 +5,7 @@ import { useParams, useRouter } from "next/navigation";
 import { useAuth } from "@/lib/auth-context";
 import Link from "next/link";
 import { api, ApiError, type MaterialSupplierRow, type ProductPriceRecord, type ProductRecord, type RawForecastRow } from "@/lib/api-client";
-import { formatDateTime, formatMoney, formatQuantity } from "@/lib/format";
+import { formatDateTime, formatMoney, formatQuantity, unitShort } from "@/lib/format";
 import { AppHeader } from "@/components/app-header";
 import { StatusBadge } from "@/components/status-badge";
 import { FORECAST_STATUS, daysText, shortDate } from "@/components/raw-forecast";
@@ -167,7 +167,7 @@ function ProductDetailContent() {
             </div>
             <h2 style={{ fontSize: 18, marginBottom: 6 }}>{product.name}</h2>
             <p style={infoLineStyle}>SKU: {product.sku}</p>
-            <p style={infoLineStyle}>Единица измерения: {product.unit}</p>
+            <p style={infoLineStyle}>Единица измерения: {unitShort(product.unit)}</p>
             <p style={infoLineStyle}>Статус: {product.status === "ACTIVE" ? "Активен" : "Архив"}</p>
             {product.category && <p style={infoLineStyle}>Категория: {product.category}</p>}
             {product.prices[0] && (
@@ -176,7 +176,7 @@ function ProductDetailContent() {
 
             {editingMinStock ? (
               <form onSubmit={handleSaveMinStock} style={{ display: "flex", gap: 8, alignItems: "center", marginTop: 8, flexWrap: "wrap" }}>
-                <span style={{ fontSize: 14 }}>Минимальный остаток, {product.unit}:</span>
+                <span style={{ fontSize: 14 }}>Минимальный остаток, {unitShort(product.unit)}:</span>
                 <input
                   type="number"
                   min="0"
@@ -197,7 +197,7 @@ function ProductDetailContent() {
             ) : (
               <p style={{ ...infoLineStyle, marginTop: 8 }}>
                 Минимальный остаток:{" "}
-                {product.minStock !== null ? `${Number(product.minStock).toLocaleString("ru-RU")} ${product.unit}` : "не задан"}{" "}
+                {product.minStock !== null ? `${Number(product.minStock).toLocaleString("ru-RU")} ${unitShort(product.unit)}` : "не задан"}{" "}
                 {can("products.edit") && (
                   <button
                     onClick={() => {
@@ -264,11 +264,11 @@ function ProductDetailContent() {
                     {forecast.dailyUsage != null ? (
                       <>
                         <p style={infoLineStyle}>
-                          Расход в день: {formatQuantity(forecast.dailyUsage)} {product.unit} (среднее за {daysText(forecast.periodDays)},
-                          всего {formatQuantity(forecast.totalUsed)} {product.unit})
+                          Расход в день: {formatQuantity(forecast.dailyUsage)} {unitShort(product.unit)} (среднее за {daysText(forecast.periodDays)},
+                          всего {formatQuantity(forecast.totalUsed)} {unitShort(product.unit)})
                         </p>
                         <p style={infoLineStyle}>
-                          Остаток {formatQuantity(forecast.onHand)} {product.unit} — хватит на <b>{daysText(forecast.daysLeft ?? 0)}</b>
+                          Остаток {formatQuantity(forecast.onHand)} {unitShort(product.unit)} — хватит на <b>{daysText(forecast.daysLeft ?? 0)}</b>
                           {forecast.runOutAt && <>, закончится ≈ {shortDate(forecast.runOutAt)}</>}
                         </p>
                         {forecast.orderByAt && (
@@ -312,10 +312,10 @@ function ProductDetailContent() {
                     <tr key={r.supplierId} style={{ borderBottom: "1px solid var(--border)" }}>
                       <td style={cellStyle}>{r.supplierName}</td>
                       <td style={{ ...cellStyle, textAlign: "right" }}>
-                        {formatQuantity(r.quantity)} {product.unit}
+                        {formatQuantity(r.quantity)} {unitShort(product.unit)}
                       </td>
                       <td style={{ ...cellStyle, textAlign: "right" }}>{formatMoney(r.amount)}</td>
-                      <td style={{ ...cellStyle, textAlign: "right" }}>{r.averagePrice !== null ? `${formatMoney(r.averagePrice)} / ${product.unit}` : "—"}</td>
+                      <td style={{ ...cellStyle, textAlign: "right" }}>{r.averagePrice !== null ? `${formatMoney(r.averagePrice)} / ${unitShort(product.unit)}` : "—"}</td>
                       <td style={{ ...cellStyle, textAlign: "right" }}>{r.deliveries}</td>
                       <td style={cellStyle}>{r.lastDeliveryAt ? formatDateTime(r.lastDeliveryAt) : "—"}</td>
                     </tr>

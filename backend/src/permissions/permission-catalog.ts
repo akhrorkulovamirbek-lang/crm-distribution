@@ -30,6 +30,8 @@ export const PERMISSION_CATALOG: PermissionDefinition[] = [
   { code: 'clients.view', resource: 'CLIENTS', label: 'Просмотр', scopable: true },
   { code: 'clients.create', resource: 'CLIENTS', label: 'Создание', scopable: true },
   { code: 'clients.edit', resource: 'CLIENTS', label: 'Изменение', scopable: true },
+  // План продаж клиенту (дилеру) — решение руководства.
+  { code: 'clients.plan.edit', resource: 'CLIENTS', label: 'План продаж', scopable: false },
   { code: 'clients.archive', resource: 'CLIENTS', label: 'Архивирование', scopable: true },
   { code: 'clients.export', resource: 'CLIENTS', label: 'Экспорт', scopable: true },
 
@@ -45,6 +47,9 @@ export const PERMISSION_CATALOG: PermissionDefinition[] = [
   { code: 'finance.debt.view', resource: 'FINANCE', label: 'Просмотр задолженности', scopable: true },
   { code: 'finance.payment.create', resource: 'FINANCE', label: 'Добавление оплаты', scopable: true },
   { code: 'finance.debt.adjust', resource: 'FINANCE', label: 'Корректировка задолженности', scopable: true },
+  // Касса: остатки наличных и расчётного счёта, все движения денег завода.
+  { code: 'cash.view', resource: 'FINANCE', label: 'Касса: просмотр', scopable: false },
+  { code: 'cash.edit', resource: 'FINANCE', label: 'Касса: операции', scopable: false },
   { code: 'finance.credit_limit.edit', resource: 'FINANCE', label: 'Изменение кредитного лимита', scopable: true },
 
   // Бонусы

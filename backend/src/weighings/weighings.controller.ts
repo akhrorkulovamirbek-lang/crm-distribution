@@ -22,8 +22,9 @@ export class WeighingsController {
     return this.weighingsService.list(user);
   }
 
+  // which trucks are expected — the guard marks them, the operator sees what is coming (no prices here)
   @Get('order-lines')
-  @RequirePermission('weighing.arrive')
+  @RequirePermission('weighing.view')
   openOrderLines(@CurrentUser() user: AuthenticatedUser) {
     return this.weighingsService.openOrderLines(user);
   }

@@ -6,11 +6,13 @@ import { useRouter } from "next/navigation";
 import { Plus, Upload } from "lucide-react";
 import { useAuth } from "@/lib/auth-context";
 import { api, ApiError, type ClientOverview, type ClientOverviewRow, type ClientState, type Region, CLIENT_TYPE_LABELS, type ClientType } from "@/lib/api-client";
+import { formatBonus } from "@/lib/bonus-labels";
 import { AppHeader } from "@/components/app-header";
 import { ExportButton } from "@/components/export-button";
 import { StatusBadge, type BadgeTone } from "@/components/status-badge";
-import { formatCompact, formatMoney, formatQuantity, plural } from "@/lib/format";
+import { formatCompact, formatMoney, formatQuantity, plural, formatPhone } from "@/lib/format";
 import { ColumnFilterHeader, isFilterActive, type ColumnFilterSpec, type ColumnFilterValue } from "@/components/column-filter";
+import { ClientActionDialog, useClientActions, type ClientAction } from "@/components/client-actions";
 
 const PAGE_SIZE = 50;
 
@@ -20,12 +22,17 @@ const INACTIVE_LABELS: Record<string, string> = {
   ARCHIVED: "В архиве",
 };
 
+const debtWithoutLimit = (row: ClientOverviewRow) =>
+  (row.state === "ok" || row.state === "idle") && row.creditLimit === null && (row.debt ?? 0) > 0;
+
 function stateBadge(row: ClientOverviewRow): {
   tone: BadgeTone;
   label: string;
 } {
   // a dealer's customer never orders from us directly — "no orders" would be misleading
   if (row.dealer && row.state === "idle") return { tone: "neutral", label: "Через дилера" };
+  // no limit means any debt stops the truck at the scale — that is not «всё в порядке»
+  if (debtWithoutLimit(row)) return { tone: "danger", label: "Долг без лимита" };
   const byState: Record<ClientState, { tone: BadgeTone; label: string }> = {
     limit_exceeded: { tone: "danger", label: "Лимит превышен" },
     overdue: { tone: "warning", label: "Есть просрочка" },
@@ -155,7 +162,7 @@ const CHOICES: Partial<Record<ColKey, { value: string; label: string; test: (r: 
   ],
   state: [
     { value: "active", label: "Активные", test: (r) => r.status === "ACTIVE" },
-    { value: "ok", label: "Всё в порядке", test: (r) => r.state === "ok" },
+    { value: "ok", label: "Всё в порядке", test: (r) => r.state === "ok" && !debtWithoutLimit(r) },
     {
       value: "overdue",
       label: "Есть просрочка",
@@ -245,6 +252,10 @@ export default function ClientsPage() {
   const [overview, setOverview] = useState<ClientOverview | null>(null);
   const [listError, setListError] = useState<string | null>(null);
   const [page, setPage] = useState(1);
+  // a quick action opened from a row's "⋯"
+  const [rowAction, setRowAction] = useState<{ action: ClientAction; client: { id: string; name: string } } | null>(null);
+  const [actionNote, setActionNote] = useState<string | null>(null);
+  const quickActions = useClientActions();
   const [filters, setFilters] = useState<Filters>(DEFAULT_FILTERS);
   const [sort, setSort] = useState<{ key: ColKey; dir: 1 | -1 }>({
     key: "name",
@@ -349,20 +360,21 @@ export default function ClientsPage() {
   };
   const changed = JSON.stringify(filters) !== JSON.stringify(DEFAULT_FILTERS);
   const columns: { key: ColKey; label: string; show: boolean }[] = [
+    // what is checked first — the money and the state — right after the name; contacts and reference fields after
     { key: "name", label: "Клиент", show: true },
+    { key: "debt", label: "Долг", show: seesDebt },
+    { key: "overdue", label: "Просрочка", show: seesDebt },
+    { key: "limit", label: "Кредитный лимит", show: seesDebt },
+    { key: "state", label: "Состояние", show: true },
+    { key: "bought", label: "Куплено", show: seesSales },
+    { key: "paid", label: "Оплачено", show: seesDebt },
     { key: "phone", label: "Телефон", show: true },
     { key: "type", label: "Тип", show: true },
     { key: "dealer", label: "Дилер", show: true },
     { key: "region", label: "Регион", show: true },
     { key: "manager", label: "Менеджер", show: true },
     { key: "entities", label: "Юрлиц", show: true },
-    { key: "bought", label: "Куплено", show: seesSales },
-    { key: "paid", label: "Оплачено", show: seesDebt },
-    { key: "debt", label: "Долг", show: seesDebt },
-    { key: "overdue", label: "Просрочка", show: seesDebt },
-    { key: "limit", label: "Кредитный лимит", show: seesDebt },
     { key: "bonus", label: "Бонус", show: seesBonuses },
-    { key: "state", label: "Состояние", show: true },
   ];
   const visibleColumns = columns.filter((c) => c.show);
 
@@ -390,7 +402,7 @@ export default function ClientsPage() {
                 Импорт из Excel
               </Link>
             )}
-            <ExportButton type="clients" label="Экспорт" filters={{}} requires={["clients.export", "clients.view"]} />
+            <ExportButton type="clients" filters={{}} requires={["clients.export", "clients.view"]} />
             {can("clients.create") && (
               <button type="button" className="btn dark" onClick={() => setShowCreateForm((v) => !v)}>
                 <Plus size={18} strokeWidth={2.2} aria-hidden />
@@ -489,10 +501,21 @@ export default function ClientsPage() {
       )}
 
       {listError && <p className="neg">{listError}</p>}
+      {actionNote && <p className="small" style={{ color: "var(--success)", marginBottom: 10 }}>{actionNote}</p>}
+      <ClientActionDialog
+        action={rowAction?.action ?? null}
+        client={rowAction?.client ?? null}
+        onClose={() => setRowAction(null)}
+        onDone={(message) => {
+          setRowAction(null);
+          setActionNote(message);
+          load();
+        }}
+      />
 
       <section className="panel" aria-label="Список клиентов">
         <div style={{ overflowX: "auto" }}>
-          <table className="tight">
+          <table className="tight mobile-cards sticky-first">
             <thead>
               <tr>
                 {visibleColumns.map((c) => (
@@ -507,6 +530,7 @@ export default function ClientsPage() {
                     onSort={(dir) => setSort({ key: c.key, dir })}
                   />
                 ))}
+                {quickActions.length > 0 && <th className="row-actions" aria-label="Действия" />}
               </tr>
             </thead>
             <tbody>
@@ -515,7 +539,7 @@ export default function ClientsPage() {
                 const debt = row.debt;
                 return (
                   <tr key={row.id} className="click" onClick={() => router.push(`/clients/${row.id}`)}>
-                    <td style={nested ? { paddingLeft: 30 } : undefined}>
+                    <td data-label="Клиент" style={nested ? { paddingLeft: 30 } : undefined}>
                       {nested && (
                         <span className="small" aria-hidden style={{ marginLeft: -16, marginRight: 4 }}>
                           └
@@ -530,43 +554,8 @@ export default function ClientsPage() {
                         {row.dealerClientCount > 0 && ` · ${plural(row.dealerClientCount, ["клиент", "клиента", "клиентов"])} у дилера`}
                       </div>
                     </td>
-                    <td>
-                      {row.phone ? (
-                        <a href={`tel:${row.phone.replace(/[^\d+]/g, "")}`} onClick={(e) => e.stopPropagation()}>
-                          {row.phone}
-                        </a>
-                      ) : (
-                        "—"
-                      )}
-                    </td>
-                    <td>{row.clientType ? CLIENT_TYPE_LABELS[row.clientType] : "—"}</td>
-                    <td>
-                      {row.dealer ? (
-                        <Link href={`/clients/${row.dealer.id}`} onClick={(e) => e.stopPropagation()}>
-                          {row.dealer.name}
-                        </Link>
-                      ) : (
-                        "—"
-                      )}
-                    </td>
-                    <td>{row.region.name}</td>
-                    <td>{row.assignedManager.fullName}</td>
-                    <td className="num">{row.legalEntityCount}</td>
-                    {seesSales && (
-                      <td className="num">
-                        {row.bought ? (
-                          <>
-                            {formatMoney(row.bought)}
-                            <div className="small">{formatQuantity(row.boughtTonnes ?? 0)} т</div>
-                          </>
-                        ) : (
-                          "—"
-                        )}
-                      </td>
-                    )}
-                    {seesDebt && <td className="num">{row.paid ? formatMoney(row.paid) : "—"}</td>}
                     {seesDebt && (
-                      <td className="num">
+                      <td data-label="Долг" className="num">
                         {debt === null ? (
                           "—"
                         ) : debt > 0 ? (
@@ -581,32 +570,79 @@ export default function ClientsPage() {
                         )}
                       </td>
                     )}
-                    {seesDebt && <td className={row.overdue ? "num neg" : "num"}>{row.overdue ? formatMoney(row.overdue) : "—"}</td>}
+                    {seesDebt && <td data-label="Просрочка" className={row.overdue ? "num neg" : "num"}>{row.overdue ? formatMoney(row.overdue) : "—"}</td>}
                     {seesDebt && (
-                      <td className="num">
+                      <td data-label="Кредитный лимит" className="num">
                         <LimitCell row={row} />
                       </td>
                     )}
+                    <td data-label="Состояние">
+                      <StatusBadge tone={badge.tone}>{badge.label}</StatusBadge>
+                    </td>
+                    {seesSales && (
+                      <td data-label="Куплено" className="num">
+                        {row.bought ? (
+                          <>
+                            {formatMoney(row.bought)}
+                            <div className="small">{formatQuantity(row.boughtTonnes ?? 0)} т</div>
+                          </>
+                        ) : (
+                          "—"
+                        )}
+                      </td>
+                    )}
+                    {seesDebt && <td data-label="Оплачено" className="num">{row.paid ? formatMoney(row.paid) : "—"}</td>}
+                    <td data-label="Телефон">
+                      {row.phone ? (
+                        <a href={`tel:${formatPhone(row.phone).replace(/[^\d+]/g, "")}`} onClick={(e) => e.stopPropagation()}>
+                          {formatPhone(row.phone)}
+                        </a>
+                      ) : (
+                        "—"
+                      )}
+                    </td>
+                    <td data-label="Тип">{row.clientType ? CLIENT_TYPE_LABELS[row.clientType] : "—"}</td>
+                    <td data-label="Дилер">
+                      {row.dealer ? (
+                        <Link href={`/clients/${row.dealer.id}`} onClick={(e) => e.stopPropagation()}>
+                          {row.dealer.name}
+                        </Link>
+                      ) : (
+                        "—"
+                      )}
+                    </td>
+                    <td data-label="Регион">{row.region.name}</td>
+                    <td data-label="Менеджер">{row.assignedManager.fullName}</td>
+                    <td data-label="Юрлиц" className="num">{row.legalEntityCount}</td>
                     {seesBonuses && (
-                      <td className="num">
+                      <td data-label="Бонус" className="num">
                         {row.bonuses && row.bonuses.length > 0
                           ? row.bonuses.map((b) => (
                               <div key={b.unit}>
-                                {formatQuantity(b.balance)} {b.unit}
+                                {formatBonus(b.balance, b.unit)}
                               </div>
                             ))
                           : "—"}
                       </td>
                     )}
-                    <td>
-                      <StatusBadge tone={badge.tone}>{badge.label}</StatusBadge>
-                    </td>
+                    {quickActions.length > 0 && (
+                      <td data-label="" className="num row-actions" onClick={(e) => e.stopPropagation()}>
+                        <RowActions
+                          actions={quickActions}
+                          onPick={(action) => {
+                            setActionNote(null);
+                            if (action === "order") router.push(`/orders/new?clientId=${row.id}`);
+                            else setRowAction({ action, client: { id: row.id, name: row.name } });
+                          }}
+                        />
+                      </td>
+                    )}
                   </tr>
                 );
               })}
               {overview && shown.length === 0 && (
                 <tr>
-                  <td colSpan={visibleColumns.length} className="small">
+                  <td colSpan={visibleColumns.length + (quickActions.length > 0 ? 1 : 0)} className="small">
                     {all.length === 0 ? "Клиентов пока нет — добавьте первого или загрузите список из Excel." : "Под выбранные фильтры никто не подходит."}
                   </td>
                 </tr>
@@ -615,20 +651,9 @@ export default function ClientsPage() {
             {rows.length > 0 && (seesSales || seesDebt) && (
               <tfoot>
                 <tr>
-                  <td colSpan={7}>
+                  <td>
                     <strong>Итого по {plural(rows.length, ["клиенту", "клиентам", "клиентам"])}</strong>
                   </td>
-                  {seesSales && (
-                    <td className="num">
-                      <strong>{formatMoney(totals.bought)}</strong>
-                      <div className="small">{formatQuantity(totals.tonnes)} т</div>
-                    </td>
-                  )}
-                  {seesDebt && (
-                    <td className="num">
-                      <strong>{formatMoney(totals.paid)}</strong>
-                    </td>
-                  )}
                   {seesDebt && (
                     <td className="num">
                       <strong className={totals.owe ? "neg" : undefined}>{formatMoney(totals.owe)}</strong>
@@ -645,8 +670,21 @@ export default function ClientsPage() {
                     </td>
                   )}
                   {seesDebt && <td className="num">{totals.limit ? <strong>{formatMoney(totals.limit)}</strong> : "—"}</td>}
-                  {seesBonuses && <td />}
                   <td />
+                  {seesSales && (
+                    <td className="num">
+                      <strong>{formatMoney(totals.bought)}</strong>
+                      <div className="small">{formatQuantity(totals.tonnes)} т</div>
+                    </td>
+                  )}
+                  {seesDebt && (
+                    <td className="num">
+                      <strong>{formatMoney(totals.paid)}</strong>
+                    </td>
+                  )}
+                  <td colSpan={6} />
+                  {seesBonuses && <td />}
+                  {quickActions.length > 0 && <td />}
                 </tr>
               </tfoot>
             )}
@@ -713,5 +751,52 @@ function LimitCell({ row }: { row: ClientOverviewRow }) {
         {percent}% из {formatCompact(row.creditLimit)}
       </span>
     </div>
+  );
+}
+
+/** The "⋯" of a client row: its quick actions in a small menu. */
+function RowActions({ actions, onPick }: { actions: ReturnType<typeof useClientActions>; onPick: (action: ClientAction) => void }) {
+  const [pos, setPos] = useState<{ top: number; left: number } | null>(null);
+  useEffect(() => {
+    if (!pos) return;
+    const close = () => setPos(null);
+    document.addEventListener("mousedown", close);
+    window.addEventListener("scroll", close, true);
+    return () => {
+      document.removeEventListener("mousedown", close);
+      window.removeEventListener("scroll", close, true);
+    };
+  }, [pos]);
+  return (
+    <>
+      <button
+        type="button"
+        className="btn sm ghost"
+        aria-label="Действия с клиентом"
+        onClick={(e) => {
+          const r = e.currentTarget.getBoundingClientRect();
+          setPos(pos ? null : { top: r.bottom + 4, left: Math.max(8, r.right - 200) });
+        }}
+      >
+        ⋯
+      </button>
+      {pos && (
+        <div className="col-filter-pop" style={{ top: pos.top, left: pos.left, width: 200, padding: 6 }} onMouseDown={(e) => e.stopPropagation()}>
+          {actions.map((a) => (
+            <button
+              key={a.key}
+              type="button"
+              className="menu-item"
+              onClick={() => {
+                setPos(null);
+                onPick(a.key);
+              }}
+            >
+              <a.icon size={16} aria-hidden /> {a.label}
+            </button>
+          ))}
+        </div>
+      )}
+    </>
   );
 }

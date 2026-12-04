@@ -14,11 +14,11 @@ import {
   type OrderRecord,
 } from "@/lib/api-client";
 import { AppHeader } from "@/components/app-header";
-import { BONUS_TYPE_LABELS, formatBonusQuantity, formatSignedBonusQuantity } from "@/lib/bonus-labels";
+import { BONUS_TYPE_LABELS, formatBonus } from "@/lib/bonus-labels";
 import { cellStyle, formRowStyle, infoLineStyle, inputStyle, labelStyle, primaryButtonStyle } from "@/lib/ui-styles";
 
 const OPERATION_TYPES = Object.keys(BONUS_TYPE_LABELS) as BonusOperationType[];
-const COMMON_UNITS = ["тонна", "кг", "штука", "сум"];
+// бонусы считаются в деньгах; другие единицы — для старых записей и особых случаев
 
 export default function ClientBonusesPage() {
   return (
@@ -48,7 +48,7 @@ function ClientBonusesContent() {
 
   const [showForm, setShowForm] = useState(false);
   const [type, setType] = useState<BonusOperationType>("ACCRUAL");
-  const [unit, setUnit] = useState("тонна");
+  const [unit, setUnit] = useState("сум");
   const [quantity, setQuantity] = useState("");
   const [legalEntityId, setLegalEntityId] = useState("");
   const [relatedOrderId, setRelatedOrderId] = useState("");
@@ -137,7 +137,7 @@ function ClientBonusesContent() {
         {balances.length === 0 && <p style={infoLineStyle}>Бонусов пока нет</p>}
         {balances.map((b) => (
           <p key={b.unit} style={infoLineStyle}>
-            Баланс: <strong>{formatBonusQuantity(b.balance)}</strong> {b.unit}
+            Баланс: <strong>{formatBonus(b.balance, b.unit)}</strong>
           </p>
         ))}
       </section>
@@ -175,12 +175,14 @@ function ClientBonusesContent() {
           </label>
           <label style={labelStyle}>
             Единица
-            <input list="bonus-units" value={unit} onChange={(e) => setUnit(e.target.value)} required style={inputStyle} />
-            <datalist id="bonus-units">
-              {COMMON_UNITS.map((u) => (
-                <option key={u} value={u} />
+            {/* new bonuses are money; an old non-money balance can still be written off in its own unit */}
+            <select value={unit} onChange={(e) => setUnit(e.target.value)} required style={inputStyle}>
+              {["сум", ...balances.map((b) => b.unit).filter((u) => u !== "сум")].map((u) => (
+                <option key={u} value={u}>
+                  {u === "сум" ? "сум" : `${u} (старый остаток)`}
+                </option>
               ))}
-            </datalist>
+            </select>
           </label>
           <label style={labelStyle}>
             Юрлицо (необязательно)
@@ -237,7 +239,7 @@ function ClientBonusesContent() {
               <td style={cellStyle}>{new Date(t.createdAt).toLocaleString("ru-RU")}</td>
               <td style={cellStyle}>{BONUS_TYPE_LABELS[t.type]}</td>
               <td style={{ ...cellStyle, whiteSpace: "nowrap" }}>
-                {formatSignedBonusQuantity(t.quantity)} {t.unit}
+                {formatBonus(t.quantity, t.unit, true)}
               </td>
               <td style={cellStyle}>{t.legalEntity?.name ?? "—"}</td>
               <td style={cellStyle}>

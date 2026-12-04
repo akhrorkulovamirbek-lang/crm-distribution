@@ -4,6 +4,7 @@ import { PrismaService } from '../prisma/prisma.service.js';
 import { buildScopeWhere } from '../permissions/permission-scope.helper.js';
 import { Prisma } from '../generated/prisma/client.js';
 import type { AuthenticatedUser } from '../auth/strategies/jwt.strategy.js';
+import { tonnesOf } from '../common/units.js';
 import { REPORT_COLORS, setupPrint, styleHeaderRow } from '../common/report-workbook.js';
 import { addDays, dayKey, endOfDay, firstDayOfMonth, formatDateTime, startOfDay } from '../common/period.js';
 
@@ -20,13 +21,6 @@ export const CLIENT_TYPE_LABELS: Record<string, string> = {
 
 const PACKAGING_LABELS: Record<string, string> = { BULK: 'навал', BAG: 'мешок' };
 
-/** Quantity in `unit` → tonnes; zero for products not sold by weight. */
-function toTonnes(quantity: Prisma.Decimal, unit: string): number {
-  const u = unit.trim().toLowerCase();
-  if (u === 'т' || u === 'тн' || u.startsWith('тонн')) return quantity.toNumber();
-  if (u === 'кг' || u.startsWith('килограмм')) return quantity.div(1000).toNumber();
-  return 0;
-}
 
 const round3 = (n: number) => Math.round(n * 1000) / 1000;
 
@@ -139,7 +133,7 @@ export class DailyMonitorService {
 
     const gradeOf = (product: string, packaging: string | null) => ({
       key: `${product}|${packaging ?? ''}`,
-      label: packaging ? `${product} ${PACKAGING_LABELS[packaging]}` : product,
+      label: packaging && !/мешк|навал/i.test(product) ? `${product} ${PACKAGING_LABELS[packaging]}` : product,
     });
     const grades = new Map<string, GradeColumn>();
     const clients = new Map<string, MonitorClientRow>();
@@ -167,7 +161,7 @@ export class DailyMonitorService {
       for (const item of s.items) {
         const grade = gradeOf(item.orderItem.product.name, s.order.packaging);
         grades.set(grade.key, grade);
-        const t = toTonnes(item.quantity, item.orderItem.unit);
+        const t = tonnesOf(item.quantity, item.orderItem.unit, item.orderItem.product.name);
         row.month[grade.key] = (row.month[grade.key] ?? 0) + t;
         row.monthTotal += t;
         row.byDay[shippedDay] = (row.byDay[shippedDay] ?? 0) + t;
@@ -243,8 +237,8 @@ export class DailyMonitorService {
           inn: o.legalEntity.inn,
           orderNumber: o.orderNumber,
           grade: gradeOf(item.product.name, o.packaging).label,
-          ordered: round3(toTonnes(item.quantity, item.unit)),
-          remaining: round3(toTonnes(remaining, item.unit)),
+          ordered: round3(tonnesOf(item.quantity, item.unit, item.product.name)),
+          remaining: round3(tonnesOf(remaining, item.unit, item.product.name)),
           vehicle: o.vehicleNumber ?? '',
         });
       }

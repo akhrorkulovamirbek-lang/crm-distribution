@@ -129,13 +129,13 @@ export class ClientsOverviewService {
     if ('orders.view' in user.permissionScopes) {
       const shipped = await this.prisma.shipmentItem.findMany({
         where: { shipment: { order: { organizationId, clientId: { in: clientIds }, ...buildScopeWhere(user, 'orders.view', OWNER_REGION_FIELDS) } } },
-        select: { quantity: true, orderItem: { select: { price: true, unit: true } }, shipment: { select: { order: { select: { clientId: true } } } } },
+        select: { quantity: true, orderItem: { select: { price: true, unit: true, product: { select: { name: true } } } }, shipment: { select: { order: { select: { clientId: true } } } } },
       });
       for (const item of shipped) {
         const id = item.shipment.order.clientId;
         const entry = boughtByClient.get(id) ?? { amount: 0, tonnes: 0 };
         entry.amount += item.quantity.mul(item.orderItem.price).toNumber();
-        entry.tonnes += tonnesOf(item.quantity, item.orderItem.unit);
+        entry.tonnes += tonnesOf(item.quantity, item.orderItem.unit, item.orderItem.product.name);
         boughtByClient.set(id, entry);
       }
     }

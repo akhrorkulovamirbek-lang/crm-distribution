@@ -8,6 +8,7 @@ import {
   api,
   ApiError,
   type ClientBonusBalance,
+  type SalesPlanRow,
   type ClientRecord,
   type ClientStatus,
   type CreditLimitRecord,
@@ -15,10 +16,13 @@ import {
   type OutletRecord, CLIENT_TYPE_LABELS, type ClientType } from "@/lib/api-client";
 import { AppHeader } from "@/components/app-header";
 import { StatusBadge } from "@/components/status-badge";
-import { formatCompact, plural } from "@/lib/format";
+import { formatCompact, plural, formatMoney, formatPhone, formatQuantity } from "@/lib/format";
 import { DownloadFileButton, UploadButton } from "@/components/file-controls";
 import { ClientPurchaseHistory } from "@/components/client-purchase-history";
-import { formatBonusQuantity } from "@/lib/bonus-labels";
+import { CounterpartyStatement } from "@/components/counterparty-statement";
+import { ClientPrices, ClientSalesPlan, monthName } from "@/components/client-terms";
+import { ClientActionDialog, QuickActionButtons, type ClientAction } from "@/components/client-actions";
+import { formatBonus } from "@/lib/bonus-labels";
 import { cellStyle, compactButtonStyle, formRowStyle, inputStyle, labelStyle, primaryButtonStyle, secondaryButtonStyle } from "@/lib/ui-styles";
 
 const STATUS_LABELS: Record<ClientStatus, string> = {
@@ -48,6 +52,10 @@ function ClientDetailContent() {
   const params = useParams<{ id: string }>();
 
   const [client, setClient] = useState<ClientRecord | null>(null);
+  // bumped by a quick action, so the blocks below re-read what it changed
+  const [refreshKey, setRefreshKey] = useState(0);
+  const [quickAction, setQuickAction] = useState<ClientAction | null>(null);
+  const [quickNote, setQuickNote] = useState<string | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
 
   const [showLegalEntityForm, setShowLegalEntityForm] = useState(false);
@@ -147,13 +155,20 @@ function ClientDetailContent() {
     }
   }
 
+  // a dealer's customer buys through the dealer — its plan and bonus are the dealer's
+  const termsOwnerId = client ? (client.dealer?.id ?? client.id) : null;
+  const [planNow, setPlanNow] = useState<SalesPlanRow | null>(null);
   useEffect(() => {
-    if (!accessToken) return;
+    if (!accessToken || !termsOwnerId) return;
     api
-      .getClientBonuses(accessToken, params.id)
+      .getClientBonuses(accessToken, termsOwnerId)
       .then(setBonuses)
       .catch(() => undefined);
-  }, [accessToken, params.id]);
+    api
+      .getClientPlans(accessToken, termsOwnerId, 1)
+      .then((rows) => setPlanNow(rows[0] ?? null))
+      .catch(() => undefined);
+  }, [accessToken, termsOwnerId, refreshKey]);
 
   const loadCreditLimits = useCallback(() => {
     if (!accessToken || !client?.legalEntities) return;
@@ -240,12 +255,38 @@ function ClientDetailContent() {
     }
   }
 
+  // Archiving is asked about first (what the client still owes, which orders are open) and can be undone.
+  const [archiveCheck, setArchiveCheck] = useState<{ openOrders: number } | null>(null);
+  const [archiveError, setArchiveError] = useState<string | null>(null);
+
+  function askArchive() {
+    if (!accessToken) return;
+    setArchiveError(null);
+    api
+      .listOrders(accessToken, { clientId: params.id })
+      .then((orders) => setArchiveCheck({ openOrders: orders.filter((o) => !["CLOSED", "CANCELLED", "REJECTED"].includes(o.status)).length }))
+      .catch(() => setArchiveCheck({ openOrders: 0 }));
+  }
+
   async function handleArchive() {
     if (!accessToken) return;
-    await api
-      .archiveClient(accessToken, params.id)
-      .catch((err) => setLoadError(err instanceof ApiError ? err.message : "Не удалось архивировать"));
-    load();
+    try {
+      await api.archiveClient(accessToken, params.id);
+      setArchiveCheck(null);
+      load();
+    } catch (err) {
+      setArchiveError(err instanceof ApiError ? err.message : "Не удалось отправить в архив — попробуйте ещё раз");
+    }
+  }
+
+  async function handleRestore() {
+    if (!accessToken) return;
+    try {
+      await api.updateClient(accessToken, params.id, { status: "ACTIVE" });
+      load();
+    } catch (err) {
+      setLoadError(err instanceof ApiError ? err.message : "Не удалось вернуть из архива — попробуйте ещё раз");
+    }
   }
 
   if (isLoading || !user) {
@@ -256,6 +297,8 @@ function ClientDetailContent() {
     );
   }
 
+  // debt and limit arrive per legal entity after the client; until all are in, show placeholders, never «нет долга»
+  const financeReady = !!client && (client.legalEntities ?? []).every((le) => le.id in debts && le.id in creditLimits);
   const debtList = client ? (client.legalEntities ?? []).map((le) => debts[le.id]).filter((d): d is DebtRecord => !!d) : [];
   const seesDebt = debtList.length > 0;
   const totalDebt = debtList.reduce((sum, d) => sum + Number(d.totalDebt), 0);
@@ -273,14 +316,17 @@ function ClientDetailContent() {
           back={{ href: "/clients", label: "Клиенты" }}
           actions={
             <>
-              {can("finance.payment.create") && !client.dealer && (
-                <Link href="/payments#new" className="btn dark">
-                  Внести оплату
-                </Link>
-              )}
+              {/* one row of actions; each opens its dialog right here (a dealer's customer buys through the dealer).
+                  «Новый заказ» is the top bar's — on this page it comes with the client chosen */}
+              {!client.dealerId && client.status !== "ARCHIVED" && <QuickActionButtons clientId={client.id} onPick={setQuickAction} withOrder={false} />}
               {client.status !== "ARCHIVED" && can("clients.edit") && (
-                <button type="button" onClick={handleArchive} className="btn">
-                  Архивировать
+                <button type="button" onClick={askArchive} className="btn ghost" title="Убрать клиента из рабочих списков. Можно вернуть.">
+                  В архив
+                </button>
+              )}
+              {client.status === "ARCHIVED" && can("clients.edit") && (
+                <button type="button" onClick={handleRestore} className="btn pri">
+                  Вернуть из архива
                 </button>
               )}
             </>
@@ -294,6 +340,43 @@ function ClientDetailContent() {
 
       {client && (
         <>
+          {quickNote && <p className="small" style={{ color: "var(--success)", margin: "-6px 0 14px" }}>{quickNote}</p>}
+          {archiveCheck && (
+            <div className="modal-backdrop" onMouseDown={(e) => e.target === e.currentTarget && setArchiveCheck(null)} onKeyDown={(e) => e.key === "Escape" && setArchiveCheck(null)}>
+              <div className="modal card" role="dialog" aria-label="Отправить клиента в архив">
+                <h2>Отправить «{client.name}» в архив?</h2>
+                <p className="small" style={{ margin: "8px 0 14px" }}>
+                  Клиент пропадёт из рабочих списков и из выбора в новом заказе. История, долги и документы сохранятся. Вернуть можно в любой момент кнопкой «Вернуть из архива».
+                </p>
+                {(totalDebt > 0 || archiveCheck.openOrders > 0) && (
+                  <div className="alert danger" style={{ marginBottom: 12 }}>
+                    {totalDebt > 0 && <div>Клиент ещё должен {formatMoney(totalDebt)}.</div>}
+                    {archiveCheck.openOrders > 0 && <div>Незакрытых заказов: {archiveCheck.openOrders}.</div>}
+                  </div>
+                )}
+                {archiveError && <p className="neg">{archiveError}</p>}
+                <div style={{ display: "flex", justifyContent: "flex-end", gap: 8, marginTop: 8 }}>
+                  <button type="button" className="btn ghost" onClick={() => setArchiveCheck(null)}>
+                    Отмена
+                  </button>
+                  <button type="button" className="btn danger" onClick={handleArchive}>
+                    В архив
+                  </button>
+                </div>
+              </div>
+            </div>
+          )}
+          <ClientActionDialog
+            action={quickAction}
+            client={client}
+            onClose={() => setQuickAction(null)}
+            onDone={(message) => {
+              setQuickAction(null);
+              setQuickNote(message);
+              setRefreshKey((k) => k + 1);
+              load();
+            }}
+          />
           <div style={{ display: "flex", flexWrap: "wrap", gap: 8, margin: "-8px 0 20px" }}>
             {client.clientType && <StatusBadge tone="neutral">{CLIENT_TYPE_LABELS[client.clientType]}</StatusBadge>}
             <StatusBadge tone="neutral">{client.region.name}</StatusBadge>
@@ -301,8 +384,10 @@ function ClientDetailContent() {
             {client.dealer && <StatusBadge tone="info">Через дилера</StatusBadge>}
             {client.status === "ARCHIVED" ? (
               <StatusBadge tone="neutral">{STATUS_LABELS[client.status]}</StatusBadge>
-            ) : totalOverdue > 0 ? (
+            ) : !financeReady ? null : totalOverdue > 0 ? (
               <StatusBadge tone="danger">Есть просрочка</StatusBadge>
+            ) : limitUse !== null && limitUse > 100 ? (
+              <StatusBadge tone="danger">Лимит превышен</StatusBadge>
             ) : limitUse !== null && limitUse >= 80 ? (
               <StatusBadge tone="warning">Лимит почти исчерпан</StatusBadge>
             ) : null}
@@ -318,21 +403,34 @@ function ClientDetailContent() {
                   Новые заказы сверх лимита уйдут на согласование руководителю.
                 </div>
               </div>
-              {can("finance.payment.create") && (
-                <Link href="/payments#new" className="btn" style={{ background: "var(--danger)", borderColor: "var(--danger)", color: "#fff" }}>
+              {can("finance.payment.create") && !client.dealerId && (
+                <button type="button" onClick={() => setQuickAction("payment")} className="btn" style={{ background: "var(--danger)", borderColor: "var(--danger)", color: "#fff" }}>
                   Внести оплату
-                </Link>
+                </button>
               )}
             </div>
           )}
 
-          {!client.dealer && (seesDebt || bonuses) && (
+          {!client.dealer && !financeReady && (
+            <div className="kpis" aria-busy="true" aria-label="Загружаем долг и лимит" style={{ gridTemplateColumns: "repeat(auto-fit, minmax(200px, 1fr))", marginBottom: 20 }}>
+              {[0, 1, 2, 3].map((i) => (
+                <div key={i} className="card" style={{ padding: "16px 18px" }}>
+                  <div className="skeleton" style={{ width: "40%", height: 12 }} />
+                  <div className="skeleton" style={{ width: "70%", height: 26, margin: "10px 0 8px" }} />
+                  <div className="skeleton" style={{ width: "55%", height: 12 }} />
+                </div>
+              ))}
+            </div>
+          )}
+
+          {!client.dealer && financeReady && (seesDebt || bonuses) && (
             <div className="kpis" style={{ gridTemplateColumns: "repeat(auto-fit, minmax(200px, 1fr))", marginBottom: 20 }}>
               {seesDebt && (
                 <div className="card" style={{ padding: "16px 18px" }}>
-                  <div className="kpi-label">Долг</div>
-                  <div className="kpi-value" style={{ fontSize: 24 }}>
-                    {totalDebt > 0 ? formatCompact(totalDebt) : totalDebt < 0 ? `+${formatCompact(-totalDebt)}` : "0"}
+                  {/* one rule everywhere: debt in red without a sign, prepayment said in words */}
+                  <div className="kpi-label">{totalDebt < 0 ? "Предоплата" : "Долг"}</div>
+                  <div className="kpi-value" style={{ fontSize: 24, color: totalDebt > 0 ? "var(--danger)" : totalDebt < 0 ? "var(--success)" : undefined }}>
+                    {formatCompact(Math.abs(totalDebt))}
                   </div>
                   <div className={totalOverdue > 0 ? "small neg" : "small"}>
                     {totalOverdue > 0 ? `из них просрочено ${formatCompact(totalOverdue)}` : totalDebt < 0 ? "предоплата клиента" : "просрочки нет"}
@@ -361,31 +459,35 @@ function ClientDetailContent() {
                 <div className="card" style={{ padding: "16px 18px" }}>
                   <div className="kpi-label">Бонус</div>
                   <div className="kpi-value" style={{ fontSize: 24 }}>
-                    {bonuses.length > 0 ? bonuses.map((b) => `${formatBonusQuantity(b.balance)} ${b.unit}`).join(" · ") : "0"}
+                    {bonuses.length > 0 ? bonuses.map((b) => formatBonus(b.balance, b.unit)).join(" · ") : "0 сум"}
                   </div>
                   <Link href={`/bonuses/${client.id}`} className="small" style={{ color: "var(--accent-ink)" }}>
                     история и операции →
                   </Link>
                 </div>
               )}
-              <div className="card" style={{ padding: "16px 18px" }}>
-                <div className="kpi-label">Юрлица и точки</div>
-                <div className="kpi-value" style={{ fontSize: 24 }}>
-                  {(client.legalEntities ?? []).length} <small>юрлиц</small>
-                </div>
-                <div className="small">торговых точек: {outlets.length}</div>
-              </div>
             </div>
           )}
 
           <div style={{ display: "flex", flexWrap: "wrap", alignItems: "flex-start", gap: 16 }}>
             <div style={{ flex: "3 1 560px", minWidth: 0 }}>
+          {/* what is asked about a client most: how the plan goes, what they bought — first */}
+          {!client.dealerId && <ClientSalesPlan key={`plan-${refreshKey}`} clientId={client.id} />}
+          {/* who sees money owed gets the whole statement (taken + paid + debt after each line);
+              the others — only what the client took */}
+          {can("finance.debt.view") && !client.dealerId ? (
+            <CounterpartyStatement key={`statement-${refreshKey}`} reportKey="client-statement" params={{ clientId: client.id }} title="Отчёт по клиенту" />
+          ) : (
+            can("orders.view") && <ClientPurchaseHistory key={`history-${refreshKey}`} clientId={client.id} />
+          )}
+          {!client.dealerId && <ClientPrices key={`prices-${refreshKey}`} clientId={client.id} />}
+
           {client.clientType === "DEALER" && !client.dealer && (
             <section style={{ marginBottom: 32 }}>
               <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 12, gap: 12, flexWrap: "wrap" }}>
                 <h3 style={{ fontSize: 16 }}>Клиенты дилера ({(client.dealerClients ?? []).length})</h3>
                 {can("clients.create") && (
-                  <button onClick={() => setShowSubForm((v) => !v)} style={primaryButtonStyle}>
+                  <button onClick={() => setShowSubForm((v) => !v)} className="btn sm" type="button">
                     + Добавить клиента дилера
                   </button>
                 )}
@@ -401,7 +503,7 @@ function ClientDetailContent() {
                     Телефон
                     <input value={subPhone} onChange={(e) => setSubPhone(e.target.value)} style={inputStyle} />
                   </label>
-                  <button type="submit" disabled={isSubmittingSub} style={primaryButtonStyle}>
+                  <button type="submit" disabled={isSubmittingSub} className="btn pri">
                     {isSubmittingSub ? "Добавляем..." : "Добавить"}
                   </button>
                 </form>
@@ -480,12 +582,11 @@ function ClientDetailContent() {
             </section>
           )}
 
-          {can("orders.view") && <ClientPurchaseHistory clientId={client.id} />}
 
           <section style={{ marginBottom: 32 }}>
             <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 12 }}>
               <h3 style={{ fontSize: 16 }}>Юридические лица</h3>
-              <button onClick={() => setShowLegalEntityForm((v) => !v)} style={primaryButtonStyle}>
+              <button onClick={() => setShowLegalEntityForm((v) => !v)} className="btn sm" type="button">
                 + Добавить юрлицо
               </button>
             </div>
@@ -502,7 +603,7 @@ function ClientDetailContent() {
                   ИНН
                   <input value={leInn} onChange={(e) => setLeInn(e.target.value)} required style={inputStyle} />
                 </label>
-                <button type="submit" disabled={isSubmitting} style={primaryButtonStyle}>
+                <button type="submit" disabled={isSubmitting} className="btn pri">
                   {isSubmitting ? "Создание..." : "Создать"}
                 </button>
                 {leError && <p style={{ color: "var(--danger)", width: "100%" }}>{leError}</p>}
@@ -539,7 +640,14 @@ function ClientDetailContent() {
                       </span>
                     </td>
                     <td style={cellStyle}>
-                      {debts[le.id] ? Number(debts[le.id]!.totalDebt).toLocaleString("ru-RU") : "—"}
+                      {debts[le.id]
+                        ? (() => {
+                            const value = Number(debts[le.id]!.totalDebt);
+                            if (value > 0) return <span className="neg">{formatMoney(value)}</span>;
+                            if (value < 0) return <span style={{ color: "var(--success)" }}>предоплата {formatMoney(-value)}</span>;
+                            return "0";
+                          })()
+                        : le.id in debts ? "—" : "…"}
                       {debts[le.id] && Number(debts[le.id]!.overdueDebt) > 0 && (
                         <span style={{ color: "var(--danger)" }}> (просрочено {debts[le.id]!.daysOverdue} дн.)</span>
                       )}
@@ -574,7 +682,7 @@ function ClientDetailContent() {
                         </form>
                       ) : (
                         <>
-                          {creditLimits[le.id] ? Number(creditLimits[le.id]!.amount).toLocaleString("ru-RU") : "Не задан"}{" "}
+                          {!(le.id in creditLimits) ? "…" : creditLimits[le.id] ? Number(creditLimits[le.id]!.amount).toLocaleString("ru-RU") : "Не задан"}{" "}
                           <button
                             onClick={() => {
                               setEditingLimitFor(le.id);
@@ -604,7 +712,7 @@ function ClientDetailContent() {
           <section>
             <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 12 }}>
               <h3 style={{ fontSize: 16 }}>Торговые точки</h3>
-              <button onClick={() => setShowOutletForm((v) => !v)} style={primaryButtonStyle}>
+              <button onClick={() => setShowOutletForm((v) => !v)} className="btn sm" type="button">
                 + Добавить точку
               </button>
             </div>
@@ -619,7 +727,7 @@ function ClientDetailContent() {
                   Адрес
                   <input value={outletAddress} onChange={(e) => setOutletAddress(e.target.value)} style={inputStyle} />
                 </label>
-                <button type="submit" disabled={isSubmittingOutlet} style={primaryButtonStyle}>
+                <button type="submit" disabled={isSubmittingOutlet} className="btn pri">
                   {isSubmittingOutlet ? "Создание..." : "Создать"}
                 </button>
                 {outletError && <p style={{ color: "var(--danger)", width: "100%" }}>{outletError}</p>}
@@ -669,8 +777,8 @@ function ClientDetailContent() {
                   <div>
                     <span className="k">Телефон</span>
                     {client.phone ? (
-                      <a href={`tel:${client.phone.replace(/[^+\d]/g, "")}`} style={{ fontWeight: 500 }}>
-                        {client.phone}
+                      <a href={`tel:${formatPhone(client.phone).replace(/[^+\d]/g, "")}`} style={{ fontWeight: 500 }}>
+                        {formatPhone(client.phone)}
                       </a>
                     ) : (
                       <span>—</span>
@@ -751,6 +859,29 @@ function ClientDetailContent() {
                   </div>
                 )}
                 {dealerError && <p className="neg">{dealerError}</p>}
+                {client.dealer && planNow && (
+                  <div className="kv">
+                    <span>План, {monthName(planNow.month)}</span>
+                    <span style={{ textAlign: "right" }}>
+                      {planNow.planTonnes !== null
+                        ? `${formatQuantity(planNow.factTonnes)} из ${formatQuantity(planNow.planTonnes)} т · ${Math.round(planNow.percent ?? 0)}%`
+                        : `не поставлен · отгружено ${formatQuantity(planNow.factTonnes)} т`}
+                      {client.dealer && <span className="small" style={{ display: "block" }}>у дилера «{client.dealer.name}»</span>}
+                    </span>
+                  </div>
+                )}
+                {client.dealer && bonuses && (
+                  <div className="kv">
+                    <span>Бонус</span>
+                    <span style={{ textAlign: "right" }}>
+                      {bonuses.length > 0 ? bonuses.map((b) => formatBonus(b.balance, b.unit)).join(" · ") : "0 сум"}
+                      <span className="small" style={{ display: "block" }}>
+                        {client.dealer && `у дилера «${client.dealer.name}» · `}
+                        <Link href={`/bonuses/${termsOwnerId}`} style={{ color: "var(--accent-ink)" }}>история →</Link>
+                      </span>
+                    </span>
+                  </div>
+                )}
                 <div className="kv" style={{ borderBottom: "none", padding: 0 }}>
                   <span>Статус</span>
                   <span>{STATUS_LABELS[client.status]}</span>

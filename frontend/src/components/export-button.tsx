@@ -11,7 +11,7 @@ export function ExportButton({
   type,
   filters,
   requires,
-  label = "Экспорт в Excel",
+  label = "Скачать Excel",
 }: {
   type: string;
   filters?: Record<string, string | boolean | undefined>;
@@ -41,7 +41,7 @@ export function ExportButton({
   return (
     <span style={{ display: "inline-flex", alignItems: "center", gap: 8 }}>
       {error && <span style={{ color: "var(--danger)", fontSize: 13 }}>{error}</span>}
-      <button type="button" className="btn" onClick={handleExport} disabled={isExporting}>
+      <button type="button" className="btn export-btn" onClick={handleExport} disabled={isExporting}>
         {isExporting ? "Формируем файл..." : label}
       </button>
     </span>

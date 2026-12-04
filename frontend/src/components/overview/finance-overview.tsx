@@ -113,7 +113,7 @@ export function FinanceOverview({ range, middle }: { range: { from: string; to: 
           <>
             <div className="card">
               <div className="kpi-label">Оборот</div>
-              <div className="kpi-value">{formatCompact(sales.turnover)}</div>
+              <div className="kpi-value" title={formatMoney(sales.turnover)}>{formatCompact(sales.turnover)}</div>
               <div className="small">отгружено · {periodText}</div>
             </div>
             <div className="card">
@@ -128,27 +128,35 @@ export function FinanceOverview({ range, middle }: { range: { from: string; to: 
         {profit && (
           <div className="card">
             <div className="kpi-label">Прибыль</div>
-            <div className="kpi-value" style={profit.profit < 0 ? { color: "var(--danger)" } : undefined}>
+            <div className="kpi-value" title={profit.revenue > 0 ? formatMoney(profit.profit) : undefined} style={profit.profit < 0 ? { color: "var(--danger)" } : undefined}>
               {profit.revenue > 0 ? formatCompact(profit.profit) : "—"}
             </div>
             <div className="small">
-              {profit.margin !== null ? `рентабельность ${profit.margin}%` : "нужна себестоимость товаров"}
+              {profit.margin !== null ? (
+                `рентабельность ${profit.margin}%`
+              ) : (
+                <Link href="/prices" style={{ color: "var(--accent-ink)" }}>
+                  укажите себестоимость →
+                </Link>
+              )}
             </div>
           </div>
         )}
         {cashNet !== null && (
           <div className="card">
-            <div className="kpi-label">Касса за период</div>
-            <div className="kpi-value" style={cashNet < 0 ? { color: "var(--danger)" } : undefined}>
+            <div className="kpi-label">Приход − расход за период</div>
+            <div className="kpi-value" title={formatMoney(cashNet)} style={cashNet < 0 ? { color: "var(--danger)" } : undefined}>
               {cashNet >= 0 ? "+" : ""}
               {formatCompact(cashNet)}
             </div>
-            <div className="small">приход минус расход</div>
+            <div className="small">
+              сколько денег сейчас — в <Link href="/cash">Кассе</Link>
+            </div>
           </div>
         )}
       </div>
 
-      {profit && profit.productsWithoutCost.length > 0 && (
+      {profit && profit.margin !== null && profit.productsWithoutCost.length > 0 && (
         <p className="small" style={{ margin: "-8px 0 18px" }}>
           Прибыль не считается по товарам без себестоимости: {profit.productsWithoutCost.join(", ")}.{" "}
           <Link href="/prices">Указать себестоимость</Link>

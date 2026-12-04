@@ -4,9 +4,11 @@ import { useCallback, useEffect, useState, type FormEvent } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useAuth } from "@/lib/auth-context";
-import { api, ApiError, type ProductRecord } from "@/lib/api-client";
+import { api, ApiError, type DayPriceTable, type ProductRecord } from "@/lib/api-client";
 import { AppHeader } from "@/components/app-header";
-import { formatMoney } from "@/lib/format";
+import { ClientPricePeriods } from "@/components/client-price-periods";
+import { formatMoney, unitShort } from "@/lib/format";
+import { byGrade } from "@/lib/grades";
 
 /** Management's price list: every active product with its current price, changed in place.
  * Each change is a new row in the product's price history; orders already taken keep the price
@@ -17,6 +19,14 @@ export default function PricesPage() {
   const [products, setProducts] = useState<ProductRecord[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [savedNote, setSavedNote] = useState<string | null>(null);
+  // the day's prices are typed straight into the list — prefilled with the current ones
+  const [drafts, setDrafts] = useState<Record<string, string>>({});
+  const [isSaving, setIsSaving] = useState(false);
+  // each client gets its own price every day: clients × marks, prefilled with the current prices
+  const [table, setTable] = useState<DayPriceTable | null>(null);
+  const [cells, setCells] = useState<Record<string, string>>({});
+  const [clientQuery, setClientQuery] = useState("");
+  const [showPeriods, setShowPeriods] = useState(false);
 
   useEffect(() => {
     if (!isLoading && !user) router.replace("/login");
@@ -26,11 +36,92 @@ export default function PricesPage() {
     if (!accessToken) return;
     api
       .listProducts(accessToken, { kind: "FINISHED" })
-      .then((list) => setProducts(list.filter((p) => p.status === "ACTIVE")))
+      .then((list) => {
+        const active = list.filter((p) => p.status === "ACTIVE");
+        setProducts(active);
+        setDrafts(Object.fromEntries(active.map((p) => [p.id, p.prices[0] ? String(Number(p.prices[0].price)) : ""])));
+      })
       .catch((err) => setError(err instanceof ApiError ? err.message : "Ошибка загрузки"));
+    api
+      .getDayPriceTable(accessToken)
+      .then((t) => {
+        setTable(t);
+        const next: Record<string, string> = {};
+        for (const c of t.clients) for (const p of t.products) {
+          const v = c.prices[p.id]?.price;
+          next[`${c.id}|${p.id}`] = v !== null && v !== undefined ? String(v) : "";
+        }
+        setCells(next);
+      })
+      .catch((err) => setError(err instanceof ApiError ? err.message : "Не удалось загрузить цены клиентов"));
   }, [accessToken]);
 
   useEffect(load, [load]);
+
+  const isToday = (iso: string) => new Date(iso).toDateString() === new Date().toDateString();
+  const enteredToday = products.length > 0 && products.every((p) => p.prices[0] && isToday(p.prices[0].effectiveFrom));
+  const lastEntered = products.reduce<string | null>((max, p) => {
+    const at = p.prices[0]?.effectiveFrom;
+    return at && (!max || at > max) ? at : max;
+  }, null);
+
+  /** Client cells to write today: changed ones, and any own price not yet entered today. */
+  function clientItems() {
+    if (!table) return [];
+    const items: { clientId: string; productId: string; price: number | null }[] = [];
+    for (const c of table.clients) for (const p of table.products) {
+      const cur = c.prices[p.id];
+      const raw = cells[`${c.id}|${p.id}`] ?? "";
+      const value = raw === "" ? null : Number(raw);
+      if (value !== null && !(value > 0)) continue;
+      const changed = (cur?.price ?? null) !== value;
+      const notToday = value !== null && cur?.since !== table.today;
+      if (changed || notToday) items.push({ clientId: c.id, productId: p.id, price: value });
+    }
+    return items;
+  }
+
+  const grades = table ? byGrade(table.products) : [];
+  const gridProducts = grades.flatMap((g) => g.items.map((it, i) => ({ ...it, first: i === 0 })));
+
+  const clientsToday = table ? table.clients.filter((c) => Object.values(c.prices).some((v) => v?.since === table.today)).length : 0;
+
+  async function saveAll(e: FormEvent) {
+    e.preventDefault();
+    if (!accessToken) return;
+    setError(null);
+    setSavedNote(null);
+    // a price unchanged since an earlier day is still written for today — the day's list is on record
+    const toSave = products.filter((p) => {
+      const value = Number(drafts[p.id]);
+      if (!drafts[p.id] || !(value > 0)) return false;
+      const current = p.prices[0];
+      return !current || Number(current.price) !== value || !isToday(current.effectiveFrom);
+    });
+    const items = clientItems();
+    if (toSave.length === 0 && items.length === 0) {
+      setSavedNote("Цены не изменились — сохранять нечего.");
+      return;
+    }
+    setIsSaving(true);
+    try {
+      for (const p of toSave) await api.addProductPrice(accessToken, p.id, Number(drafts[p.id]));
+      if (items.length > 0) await api.setDayClientPrices(accessToken, items);
+      const who = new Set(items.map((i) => i.clientId)).size;
+      setSavedNote(
+        `Цены на ${new Date().toLocaleDateString("ru-RU")} сохранены` +
+          (toSave.length ? ` · общий прайс: ${toSave.length} марк.` : "") +
+          (who ? ` · клиентов: ${who}` : "") +
+          ". Новые заказы пойдут по ним.",
+      );
+      load();
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : "Не удалось сохранить цены");
+      load();
+    } finally {
+      setIsSaving(false);
+    }
+  }
 
   if (isLoading || !user) {
     return (
@@ -44,106 +135,223 @@ export default function PricesPage() {
     <main>
       <AppHeader
         title="Цены"
-        subtitle={`Товаров: ${products.length}`}
-        hint="Новая цена сразу действует для новых заказов. Уже созданные заказы остаются по той цене, по которой их оформили. Себестоимость нужна, чтобы на «Обзоре» считалась прибыль."
+        hint="Каждое утро: в полях стоят вчерашние цены — поменяйте, что изменилось, и нажмите «Сохранить цены на сегодня» один раз, остальные запишутся на сегодня как есть. Общий прайс — для клиентов без своей цены; пустое поле у клиента — по общему прайсу. Новая цена сразу действует для новых заказов, уже созданные остаются по своей. Себестоимость нужна, чтобы на «Обзоре» считалась прибыль."
       />
 
       {error && <p className="neg">{error}</p>}
       {savedNote && <p className="small" style={{ marginBottom: 12 }}>{savedNote}</p>}
 
-      <table className="tight">
-        <thead>
-          <tr>
-            <th>Товар</th>
-            <th>Ед.</th>
-            <th className="num">Цена</th>
-            <th>Действует с</th>
-            <th />
-            <th className="num">Себестоимость</th>
-            <th className="num">Наценка</th>
-          </tr>
-        </thead>
-        <tbody>
-          {products.map((p) => (
-            <PriceRow
-              key={p.id}
-              product={p}
-              onSaved={(price) => {
-                setSavedNote(`«${p.name}»: новая цена ${formatMoney(price)} сохранена.`);
-                load();
-              }}
-            />
-          ))}
-          {products.length === 0 && !error && (
+      <div>
+        {/* the price inputs join this form by id — the cost cells keep their own small forms */}
+        <form id="day-prices" onSubmit={saveAll} style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: "10px 16px", margin: "4px 0 12px" }}>
+          <div style={{ flex: "1 1 320px" }}>
+            <h2 style={{ margin: "0 0 4px" }}>Цены на сегодня</h2>
+            <p className="small" style={{ color: enteredToday ? "var(--success)" : "var(--warning)", margin: 0 }}>
+              {enteredToday
+                ? `Общий прайс внесён сегодня в ${new Date(lastEntered!).toLocaleTimeString("ru-RU", { hour: "2-digit", minute: "2-digit" })}`
+                : `Общий прайс сегодня ещё не вносился${lastEntered ? ` (последний раз ${new Date(lastEntered).toLocaleDateString("ru-RU")})` : ""}`}
+              {table && table.clients.length > 0 && ` · клиентов с ценой на сегодня: ${clientsToday} из ${table.clients.length}`}
+            
+            </p>
+          </div>
+          <button type="submit" className="btn pri" disabled={isSaving || products.length === 0}>
+            {isSaving ? "Сохраняем..." : "Сохранить цены на сегодня"}
+          </button>
+        </form>
+        <table className="tight">
+          <thead>
             <tr>
-              <td colSpan={7}>Товаров пока нет</td>
+              <th>Марка</th>
+              <th>Упаковка</th>
+              <th className="num">Цена за т, сум</th>
+              <th>Было</th>
+              <th className="num">Себестоимость</th>
+              <th className="num">Наценка</th>
             </tr>
-          )}
-        </tbody>
-      </table>
+          </thead>
+          <tbody>
+            {byGrade(products).flatMap((g) =>
+              g.items.map(({ product: p, bag }, i) => (
+                <PriceRow
+                  key={p.id}
+                  product={p}
+                  grade={i === 0 ? g.grade : null}
+                  bag={bag}
+                  draft={drafts[p.id] ?? ""}
+                  onDraft={(v) => setDrafts((d) => ({ ...d, [p.id]: v }))}
+                  onCostSaved={load}
+                />
+              )),
+            )}
+            {products.length === 0 && !error && (
+              <tr>
+                <td colSpan={6}>Товаров пока нет</td>
+              </tr>
+            )}
+          </tbody>
+        </table>
+      </div>
+
+      {table && table.clients.length > 0 && (
+        <section style={{ marginTop: 28 }}>
+          <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: "10px 16px", marginBottom: 10 }}>
+            <div style={{ flex: "1 1 320px" }}>
+              <h2 style={{ margin: "0 0 4px" }}>Цены клиентов на сегодня</h2>
+              <p className="small" style={{ margin: 0 }}>Пустое поле — по общему прайсу.</p>
+            </div>
+            <input
+              className="input"
+              type="search"
+              placeholder="Найти клиента"
+              value={clientQuery}
+              onChange={(e) => setClientQuery(e.target.value)}
+              style={{ flex: "0 1 240px" }}
+            />
+            <button type="submit" form="day-prices" className="btn pri" disabled={isSaving}>
+              {isSaving ? "Сохраняем..." : "Сохранить цены на сегодня"}
+            </button>
+          </div>
+          <div style={{ overflowX: "auto" }}>
+            <table className="tight day-prices">
+              <thead>
+                <tr>
+                  <th rowSpan={2}>Клиент</th>
+                  {grades.map((g) => (
+                    <th key={g.grade} colSpan={g.items.length} style={{ textAlign: "center", borderLeft: "1px solid var(--line)" }}>
+                      {g.grade}
+                    </th>
+                  ))}
+                  <th rowSpan={2}>Сегодня</th>
+                </tr>
+                <tr>
+                  {gridProducts.map(({ product: p, bag, first }) => (
+                    <th key={p.id} className="num" style={first ? { borderLeft: "1px solid var(--line)" } : undefined}>
+                      {bag ? "мешки" : "россыпь"}
+                      <div className="small" style={{ fontWeight: 400 }}>общий {drafts[p.id] ? formatMoney(Number(drafts[p.id])) : "—"}</div>
+                    </th>
+                  ))}
+                </tr>
+              </thead>
+              <tbody>
+                {table.clients
+                  .filter((c) => !clientQuery.trim() || c.name.toLowerCase().includes(clientQuery.trim().toLowerCase()))
+                  .map((c) => {
+                    const today = Object.values(c.prices).some((v) => v?.since === table.today);
+                    const ownPrice = Object.values(c.prices).some((v) => v && v.price !== null);
+                    return (
+                      <tr key={c.id}>
+                        <td>
+                          <Link href={`/clients/${c.id}`}>{c.name}</Link>
+                        </td>
+                        {gridProducts.map(({ product: p, first }) => {
+                          const key = `${c.id}|${p.id}`;
+                          const cur = c.prices[p.id]?.price ?? null;
+                          const raw = cells[key] ?? "";
+                          const changed = (raw === "" ? null : Number(raw)) !== cur;
+                          return (
+                            <td key={p.id} className="num" style={first ? { borderLeft: "1px solid var(--line)" } : undefined}>
+                              <input
+                                className="input"
+                                type="number"
+                                inputMode="decimal"
+                                min="0"
+                                step="0.01"
+                                form="day-prices"
+                                value={raw}
+                                placeholder={drafts[p.id] ? `общий` : ""}
+                                onChange={(e) => setCells((x) => ({ ...x, [key]: e.target.value }))}
+                                aria-label={`${c.name}, ${p.name}`}
+                                style={{ width: 104, textAlign: "right", borderColor: changed ? "var(--accent)" : undefined }}
+                              />
+                            </td>
+                          );
+                        })}
+                        <td className="small" style={{ color: today ? "var(--success)" : undefined, whiteSpace: "nowrap" }}>{today ? "внесено" : ownPrice ? "не внесено" : "по общему"}</td>
+                      </tr>
+                    );
+                  })}
+              </tbody>
+            </table>
+          </div>
+        </section>
+      )}
+
+      {/* prices set ahead for a period are rare next to the daily entry — one click away */}
+      <div style={{ marginTop: 28 }}>
+        <button type="button" className="btn sm ghost" style={{ paddingLeft: 0 }} aria-expanded={showPeriods} onClick={() => setShowPeriods((v) => !v)}>
+          {showPeriods ? "Скрыть цены на период" : "Цены клиентов на период вперёд"}
+        </button>
+        {showPeriods && (
+          <div style={{ marginTop: 12 }}>
+            <ClientPricePeriods />
+          </div>
+        )}
+      </div>
     </main>
   );
 }
 
-function PriceRow({ product, onSaved }: { product: ProductRecord; onSaved: (price: number) => void }) {
-  const { accessToken } = useAuth();
-  const [draft, setDraft] = useState<string | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const [isSaving, setIsSaving] = useState(false);
+function PriceRow({
+  product,
+  grade,
+  bag,
+  draft,
+  onDraft,
+  onCostSaved,
+}: {
+  product: ProductRecord;
+  /** the grade's name on its first row only — the second (мешки) row stays under it */
+  grade: string | null;
+  bag: boolean;
+  draft: string;
+  onDraft: (v: string) => void;
+  onCostSaved: () => void;
+}) {
   const current = product.prices[0];
-
-  async function save(e: FormEvent) {
-    e.preventDefault();
-    if (!accessToken || draft === null) return;
-    setError(null);
-    setIsSaving(true);
-    try {
-      await api.addProductPrice(accessToken, product.id, Number(draft));
-      const price = Number(draft);
-      setDraft(null);
-      onSaved(price);
-    } catch (err) {
-      setError(err instanceof ApiError ? err.message : "Не удалось сохранить цену");
-    } finally {
-      setIsSaving(false);
-    }
-  }
+  const was = current ? Number(current.price) : null;
+  const changed = draft !== "" && was !== null && Number(draft) !== was;
 
   return (
     <tr>
+      <td style={grade ? undefined : { borderTop: "none" }}>
+        {grade && <strong>{grade}</strong>}
+      </td>
       <td>
-        <Link href={`/products/${product.id}`}>{product.name}</Link>
-        <div className="small">{product.sku}</div>
+        <Link href={`/products/${product.id}`}>{bag ? "мешки" : "россыпь"}</Link>
+        {/* «M500» typed with a Latin M is a different word for search and sorting than «М500» */}
+        {/[A-Za-z]/.test(product.name) && /[А-Яа-яЁё]/.test(product.name) && (
+          <div className="small" style={{ color: "var(--warning)" }}>
+            в названии смешаны латинские и русские буквы — поиск «{product.name.replace(/[A-Za-z]/g, (ch) => ({ M: "М", A: "А", B: "В", C: "С", E: "Е", H: "Н", K: "К", O: "О", P: "Р", T: "Т", X: "Х" })[ch] ?? ch)}» его может не найти
+          </div>
+        )}
+        {unitShort(product.unit) !== "т" && <div className="small">за {unitShort(product.unit)}</div>}
       </td>
-      <td>{product.unit}</td>
       <td className="num">
-        {draft === null ? (
-          <strong>{current ? formatMoney(Number(current.price)) : "—"}</strong>
+        <input
+          className="input"
+          type="number"
+          inputMode="decimal"
+          min="0"
+          step="0.01"
+          form="day-prices"
+          value={draft}
+          onChange={(e) => onDraft(e.target.value)}
+          aria-label={`Цена ${product.name}`}
+          style={{ width: 150, textAlign: "right", fontWeight: 600, borderColor: changed ? "var(--accent)" : undefined }}
+        />
+        {changed && Number(draft) > 0 && <div className="small">{formatMoney(Number(draft))}</div>}
+      </td>
+      <td className="small">
+        {current ? (
+          <>
+            {formatMoney(Number(current.price))}
+            <div>с {new Date(current.effectiveFrom).toLocaleDateString("ru-RU")}</div>
+          </>
         ) : (
-          <form id={`price-${product.id}`} onSubmit={save}>
-            <input className="input" type="number" min="0" step="0.01" value={draft} onChange={(e) => setDraft(e.target.value)} required autoFocus style={{ width: 130, textAlign: "right" }} />
-          </form>
+          "—"
         )}
       </td>
-      <td>{current ? new Date(current.effectiveFrom).toLocaleDateString("ru-RU") : "—"}</td>
-      <td className="num">
-        {draft === null ? (
-          <button type="button" onClick={() => setDraft(current ? String(Number(current.price)) : "")} className="btn sm">
-            Изменить
-          </button>
-        ) : (
-          <span style={{ display: "inline-flex", gap: 6 }}>
-            <button type="submit" form={`price-${product.id}`} disabled={isSaving} className="btn sm pri">
-              Сохранить
-            </button>
-            <button type="button" onClick={() => setDraft(null)} className="btn sm ghost">
-              Отмена
-            </button>
-          </span>
-        )}
-        {error && <div className="small neg" style={{ whiteSpace: "normal" }}>{error}</div>}
-      </td>
-      <CostCells product={product} onSaved={() => onSaved(current ? Number(current.price) : 0)} />
+      <CostCells product={product} onSaved={onCostSaved} />
     </tr>
   );
 }

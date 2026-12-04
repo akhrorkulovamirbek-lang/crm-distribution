@@ -1,4 +1,4 @@
-import { Body, Controller, Get, Param, Patch, Post, Query, UseGuards } from '@nestjs/common';
+import { Body, Controller, Get, Param, Patch, Post, Put, Query, UseGuards } from '@nestjs/common';
 import { JwtAuthGuard } from '../common/guards/jwt-auth.guard.js';
 import { PermissionsGuard } from '../permissions/permissions.guard.js';
 import { RequirePermission } from '../permissions/require-permission.decorator.js';
@@ -8,6 +8,8 @@ import { ClientsService } from './clients.service.js';
 import { ClientsOverviewService, type ClientOverviewQuery } from './clients-overview.service.js';
 import { CreateClientDto } from './dto/create-client.dto.js';
 import { UpdateClientDto } from './dto/update-client.dto.js';
+import { ClientTermsService } from './client-terms.service.js';
+import { SetClientPriceDto, SetSalesPlanDto } from './dto/client-terms.dto.js';
 
 @Controller('clients')
 @UseGuards(JwtAuthGuard, PermissionsGuard)
@@ -15,6 +17,7 @@ export class ClientsController {
   constructor(
     private readonly clientsService: ClientsService,
     private readonly overviewService: ClientsOverviewService,
+    private readonly terms: ClientTermsService,
   ) {}
 
   /** The list screen: one page of clients with debt, overdue amount, bonus and state.
@@ -35,6 +38,30 @@ export class ClientsController {
     @Query('search') search?: string,
   ) {
     return this.clientsService.findAll(user, { status, regionId, assignedManagerId, search });
+  }
+
+  @Get(':id/prices')
+  @RequirePermission('clients.view')
+  prices(@CurrentUser() user: AuthenticatedUser, @Param('id') id: string) {
+    return this.terms.prices(user, id);
+  }
+
+  @Post(':id/prices')
+  @RequirePermission('products.price.edit')
+  setPrice(@CurrentUser() user: AuthenticatedUser, @Param('id') id: string, @Body() dto: SetClientPriceDto) {
+    return this.terms.setPrice(user, id, dto);
+  }
+
+  @Get(':id/plans')
+  @RequirePermission('clients.view')
+  plans(@CurrentUser() user: AuthenticatedUser, @Param('id') id: string, @Query('months') months?: string) {
+    return this.terms.plans(user, id, months ? Number(months) || 6 : 6);
+  }
+
+  @Put(':id/plans/:month')
+  @RequirePermission('clients.plan.edit')
+  setPlan(@CurrentUser() user: AuthenticatedUser, @Param('id') id: string, @Param('month') month: string, @Body() dto: SetSalesPlanDto) {
+    return this.terms.setPlan(user, id, month, dto);
   }
 
   @Get(':id')

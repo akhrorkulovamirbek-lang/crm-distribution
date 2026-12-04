@@ -84,7 +84,7 @@ export function GlobalSearch() {
         className="input"
         type="search"
         value={query}
-        placeholder="Найти клиента, заказ или товар"
+        placeholder="Поиск: клиент, заказ, товар"
         ref={inputRef}
         aria-label="Поиск по клиентам, заказам и товарам"
         onChange={(e) => {

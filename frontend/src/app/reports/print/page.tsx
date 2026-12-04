@@ -37,6 +37,7 @@ function ReportPrint() {
     to: params.get("to") ?? undefined,
     groupBy: params.get("groupBy") ?? undefined,
     clientId: params.get("clientId") ?? undefined,
+    supplierId: params.get("supplierId") ?? undefined,
   };
   const queryKey = JSON.stringify(query);
   const [result, setResult] = useState<ReportResult | null>(null);
@@ -58,7 +59,7 @@ function ReportPrint() {
   if (error) return <p style={{ padding: 32 }}>{error}</p>;
   if (!result) return <p style={{ padding: 32 }}>Загрузка...</p>;
 
-  const backHref = query.clientId && key === "client-history" ? `/clients/${query.clientId}` : "/reports";
+  const backHref = query.clientId ? `/clients/${query.clientId}` : query.supplierId ? "/suppliers" : "/reports";
 
   return (
     <div className="print-wrap" style={{ maxWidth: result.columns.length > 7 ? 1120 : 900 }}>

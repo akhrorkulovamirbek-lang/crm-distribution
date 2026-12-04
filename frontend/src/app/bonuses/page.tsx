@@ -1,30 +1,33 @@
 "use client";
 
-import { useEffect, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
+import { Gift } from "lucide-react";
 import { useAuth } from "@/lib/auth-context";
-import { api, ApiError, type BonusBalanceEntry, type ClientRecord } from "@/lib/api-client";
+import { api, ApiError, type BonusBalanceEntry } from "@/lib/api-client";
 import { AppHeader } from "@/components/app-header";
-import { BONUS_TYPE_LABELS, formatBonusQuantity, formatSignedBonusQuantity } from "@/lib/bonus-labels";
-import { cellStyle, formRowStyle, inputStyle, labelStyle, primaryButtonStyle } from "@/lib/ui-styles";
+import { BonusDialog } from "@/components/client-actions";
+import { BONUS_TYPE_LABELS, formatBonus, isMoneyBonus } from "@/lib/bonus-labels";
+import { formatDateTime, formatMoney } from "@/lib/format";
 
+
+/** Clients' bonuses: what each has now, the last operation, and a quick "Бонус" per row. */
 export default function BonusesPage() {
-  const { user, accessToken, isLoading } = useAuth();
+  const { user, accessToken, isLoading, can } = useAuth();
   const router = useRouter();
+  const canAccrue = can("bonuses.accrue");
 
-  const [balances, setBalances] = useState<BonusBalanceEntry[]>([]);
+  const [balances, setBalances] = useState<BonusBalanceEntry[] | null>(null);
   const [listError, setListError] = useState<string | null>(null);
-
-  const [clients, setClients] = useState<ClientRecord[]>([]);
-  const [showClientPicker, setShowClientPicker] = useState(false);
-  const [pickedClientId, setPickedClientId] = useState("");
+  const [dialog, setDialog] = useState<{ client: { id: string; name: string } | null } | null>(null);
+  const [note, setNote] = useState<string | null>(null);
 
   useEffect(() => {
     if (!isLoading && !user) router.replace("/login");
   }, [isLoading, user, router]);
 
-  useEffect(() => {
+  const load = useCallback(() => {
     if (!accessToken) return;
     api
       .listBonusBalances(accessToken)
@@ -32,15 +35,7 @@ export default function BonusesPage() {
       .catch((err) => setListError(err instanceof ApiError ? err.message : "Ошибка загрузки"));
   }, [accessToken]);
 
-  useEffect(() => {
-    if (!accessToken) return;
-    api.listClients(accessToken).then(setClients).catch(() => undefined);
-  }, [accessToken]);
-
-  function openPickedClient(e: FormEvent) {
-    e.preventDefault();
-    if (pickedClientId) router.push(`/bonuses/${pickedClientId}`);
-  }
+  useEffect(load, [load]);
 
   if (isLoading || !user) {
     return (
@@ -50,76 +45,86 @@ export default function BonusesPage() {
     );
   }
 
+  const rows = balances ?? [];
+  const moneyTotal = rows.filter((b) => isMoneyBonus(b.unit)).reduce((sum, b) => sum + Number(b.balance), 0);
+  const oldUnits = rows.filter((b) => !isMoneyBonus(b.unit) && Number(b.balance) !== 0).length;
+
   return (
     <main>
       <AppHeader
         title="Бонусы"
-        hint="Бонусы клиентов: сколько начислено и списано. Откройте клиента, чтобы увидеть историю, или проведите операцию."
+        subtitle={
+          balances
+            ? `В сумах: ${formatMoney(moneyTotal)} сум${oldUnits ? ` · старых остатков в тоннах: ${oldUnits}` : ""}`
+            : undefined
+        }
+        hint="Бонусы считаются в деньгах (сум). Старые остатки в тоннах — спишите их и начислите сумму в сумах. Кнопка «Бонус» в строке — начислить или списать; имя клиента — его история."
         actions={
-          <button onClick={() => setShowClientPicker((v) => !v)} className="btn dark">
-            + Бонусная операция
-          </button>
+          canAccrue ? (
+            <button onClick={() => setDialog({ client: null })} className="btn dark">
+              <Gift size={16} aria-hidden /> Бонус
+            </button>
+          ) : undefined
         }
       />
 
-      {showClientPicker && (
-        <form onSubmit={openPickedClient} style={formRowStyle}>
-          <label style={{ ...labelStyle, flex: 1 }}>
-            Клиент
-            <select value={pickedClientId} onChange={(e) => setPickedClientId(e.target.value)} required style={inputStyle}>
-              <option value="" disabled>
-                Выберите клиента
-              </option>
-              {clients.map((c) => (
-                <option key={c.id} value={c.id}>
-                  {c.name}
-                </option>
-              ))}
-            </select>
-          </label>
-          <button type="submit" style={primaryButtonStyle}>
-            Открыть бонусы клиента
-          </button>
-        </form>
-      )}
+      {note && <p className="small" style={{ color: "var(--success)", marginBottom: 12 }}>{note}</p>}
+      {listError && <p className="neg">{listError}</p>}
 
-      {listError && <p style={{ color: "var(--danger)" }}>{listError}</p>}
-
-      <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 14 }}>
+      <table className="tight">
         <thead>
-          <tr style={{ textAlign: "left", borderBottom: "1px solid var(--border-strong)" }}>
-            <th style={cellStyle}>Клиент</th>
-            <th style={cellStyle}>Баланс</th>
-            <th style={cellStyle}>Единица измерения</th>
-            <th style={cellStyle}>Последняя операция</th>
+          <tr>
+            <th>Клиент</th>
+            <th className="num">Остаток бонуса</th>
+            <th>Последняя операция</th>
+            {canAccrue && <th />}
           </tr>
         </thead>
         <tbody>
-          {balances.map((b) => (
-            <tr key={`${b.clientId}|${b.unit}`} style={{ borderBottom: "1px solid var(--border)" }}>
-              <td style={cellStyle}>
-                <Link href={`/bonuses/${b.clientId}`} style={{ textDecoration: "underline" }}>
-                  {b.clientName}
-                </Link>
+          {rows.map((b) => (
+            <tr key={`${b.clientId}|${b.unit}`}>
+              <td>
+                <Link href={`/bonuses/${b.clientId}`}>{b.clientName}</Link>
               </td>
-              <td style={cellStyle}>{formatBonusQuantity(b.balance)}</td>
-              <td style={cellStyle}>{b.unit}</td>
-              <td style={cellStyle}>
+              <td className="num">
+                <strong>{formatBonus(b.balance, b.unit)}</strong>
+                {!isMoneyBonus(b.unit) && <div className="small">старый, в тоннах</div>}
+              </td>
+              <td className="small">
                 {b.lastOperation
-                  ? `${BONUS_TYPE_LABELS[b.lastOperation.type]} ${formatSignedBonusQuantity(b.lastOperation.quantity)} · ${new Date(b.lastOperation.createdAt).toLocaleString("ru-RU")}`
+                  ? `${BONUS_TYPE_LABELS[b.lastOperation.type]} ${formatBonus(b.lastOperation.quantity, b.unit, true)} · ${formatDateTime(b.lastOperation.createdAt)}`
                   : "—"}
               </td>
+              {canAccrue && (
+                <td className="num">
+                  <button type="button" className="btn sm" onClick={() => setDialog({ client: { id: b.clientId, name: b.clientName } })}>
+                    Бонус
+                  </button>
+                </td>
+              )}
             </tr>
           ))}
-          {balances.length === 0 && !listError && (
+          {balances && rows.length === 0 && (
             <tr>
-              <td style={cellStyle} colSpan={4}>
-                Бонусов пока нет
+              <td colSpan={canAccrue ? 4 : 3} className="small">
+                Бонусов пока нет — нажмите «Бонус», чтобы начислить первый.
               </td>
             </tr>
           )}
         </tbody>
       </table>
+
+      {dialog && (
+        <BonusDialog
+          client={dialog.client}
+          onClose={() => setDialog(null)}
+          onDone={(message) => {
+            setDialog(null);
+            setNote(message);
+            load();
+          }}
+        />
+      )}
     </main>
   );
 }

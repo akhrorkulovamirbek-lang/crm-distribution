@@ -23,6 +23,9 @@ import {
   Users,
   Wallet,
   type LucideIcon,
+  Landmark,
+  Menu,
+  X,
 } from "lucide-react";
 import { useAuth } from "@/lib/auth-context";
 import { api } from "@/lib/api-client";
@@ -92,6 +95,7 @@ const GROUPS: Group[] = [
   {
     title: "Финансы",
     sections: [
+      { label: "Касса", icon: Landmark, pages: [{ href: "/cash", label: "Касса", anyOf: ["cash.view"] }] },
       {
         label: "Долги и оплаты",
         icon: Wallet,
@@ -180,7 +184,25 @@ export function AppHeader({ title, subtitle, hint, actions, titleAside, back, re
   const { user, accessToken, can, logout } = useAuth();
   const router = useRouter();
   const pathname = usePathname();
+  const clientOnPage = /^\/clients\/([0-9a-f-]{36})$/.exec(pathname)?.[1] ?? null;
   const [unreadCount, setUnreadCount] = useState(0);
+  // the phone's "Ещё": every section, theme and logout in one sheet
+  const [menuOpen, setMenuOpen] = useState(false);
+  const [userMenuOpen, setUserMenuOpen] = useState(false);
+  // page explanations stay one click away instead of filling every page
+  const [hintOpen, setHintOpen] = useState(false);
+  useEffect(() => {
+    if (!userMenuOpen) return;
+    const close = (e: Event) => {
+      if (e instanceof KeyboardEvent ? e.key === "Escape" : !(e.target as HTMLElement).closest(".app-user-menu")) setUserMenuOpen(false);
+    };
+    document.addEventListener("mousedown", close);
+    document.addEventListener("keydown", close);
+    return () => {
+      document.removeEventListener("mousedown", close);
+      document.removeEventListener("keydown", close);
+    };
+  }, [userMenuOpen]);
   const [pendingApprovals, setPendingApprovals] = useState(0);
   const canSeeApprovals = can("approvals.view");
 
@@ -211,7 +233,18 @@ export function AppHeader({ title, subtitle, hint, actions, titleAside, back, re
   const settings = visible(SETTINGS);
   const allSections = [...groups.flatMap((g) => g.sections), settings];
 
+  // The weighbridge kiosk: someone whose job is only the scale (operator, guard) sees the
+  // Весовая alone, full screen — no menu, search or «Новый заказ» to tap by mistake.
+  const kioskUser = (can("weighing.manage") || can("weighing.arrive")) && !can("orders.view") && !can("clients.view");
+  const kiosk = kioskUser && pathname === "/weighing";
+  useEffect(() => {
+    if (kioskUser && pathname === "/dashboard") router.replace("/weighing");
+  }, [kioskUser, pathname, router]);
+
   const currentSection = allSections.find((section) => section.pages.some((page) => isUnder(pathname, page.href)));
+  // the phone's bottom bar: the most used sections this user can open (an operator gets Весовая)
+  const BOTTOM_PRIORITY = ["Обзор", "Заказы", "Клиенты", "Весовая", "Склад", "Касса", "Долги и оплаты"];
+  const bottomSections = BOTTOM_PRIORITY.map((label) => allSections.find((s) => s.label === label)).filter((s): s is Section => Boolean(s)).slice(0, 3);
   const tabs = currentSection && currentSection.pages.length > 1 ? currentSection.pages : [];
 
   const renderSection = (section: Section) => (
@@ -230,6 +263,25 @@ export function AppHeader({ title, subtitle, hint, actions, titleAside, back, re
       )}
     </Link>
   );
+
+  if (kiosk) {
+    return (
+      <>
+        <header className="kiosk-bar">
+          <span className="app-logo" aria-hidden>
+            Ц
+          </span>
+          <b style={{ fontSize: 18 }}>{title}</b>
+          <span className="app-spacer" />
+          {user && <span className="small">{user.fullName}</span>}
+          <button type="button" className="btn" onClick={() => logout().then(() => router.replace("/login"))}>
+            <LogOut size={18} aria-hidden /> Выйти
+          </button>
+        </header>
+        {subtitle && <p className="app-subtitle" style={{ margin: "0 0 14px" }}>{subtitle}</p>}
+      </>
+    );
+  }
 
   return (
     <>
@@ -258,7 +310,8 @@ export function AppHeader({ title, subtitle, hint, actions, titleAside, back, re
         <GlobalSearch />
         <span className="app-spacer" />
         {can("orders.create") && (
-          <Link href="/orders/new" className="btn pri">
+          // on a client's card the order is for that client — it comes already chosen
+          <Link href={clientOnPage ? `/orders/new?clientId=${clientOnPage}` : "/orders/new"} className="btn pri">
             <Plus size={18} strokeWidth={2.2} aria-hidden />
             Новый заказ
           </Link>
@@ -267,28 +320,112 @@ export function AppHeader({ title, subtitle, hint, actions, titleAside, back, re
           <Bell size={20} strokeWidth={1.8} aria-hidden />
           {unreadCount > 0 && <span className="btn-dot">{unreadCount > 99 ? "99+" : unreadCount}</span>}
         </Link>
-        <button type="button" className="btn icon" onClick={toggleTheme} aria-label="Тёмная или светлая тема" title="Тема">
-          <Moon size={18} strokeWidth={1.8} aria-hidden />
-        </button>
         {user && (
-          <span className="app-user" title={`${user.fullName}${user.role ? ` — ${user.role.name}` : ""}`}>
-            <span className="app-avatar">{initials(user.fullName)}</span>
-            <span className="app-user-name">
-              <b>{user.fullName}</b>
-              {user.role && <span>{user.role.name}</span>}
-            </span>
-          </span>
+          <div className="app-user-menu">
+            <button
+              type="button"
+              className="app-user"
+              aria-haspopup="menu"
+              aria-expanded={userMenuOpen}
+              onClick={() => setUserMenuOpen((v) => !v)}
+              title={`${user.fullName}${user.role ? ` — ${user.role.name}` : ""}`}
+            >
+              <span className="app-avatar">{initials(user.fullName)}</span>
+              <span className="app-user-name">
+                <b>{user.fullName}</b>
+                {user.role && <span>{user.role.name}</span>}
+              </span>
+            </button>
+            {userMenuOpen && (
+              <div className="app-user-pop" role="menu">
+                <button type="button" role="menuitem" onClick={() => { toggleTheme(); setUserMenuOpen(false); }}>
+                  <Moon size={16} aria-hidden /> Светлая / тёмная тема
+                </button>
+                <button type="button" role="menuitem" onClick={() => logout().then(() => router.replace("/login"))}>
+                  <LogOut size={16} aria-hidden /> Выйти
+                </button>
+              </div>
+            )}
+          </div>
         )}
-        <button
-          type="button"
-          className="btn ghost icon"
-          onClick={() => logout().then(() => router.replace("/login"))}
-          aria-label="Выйти из системы"
-          title="Выйти"
-        >
-          <LogOut size={18} aria-hidden />
-        </button>
       </header>
+
+      <nav className="app-bottom-nav" aria-label="Быстрое меню">
+        {bottomSections.slice(0, 2).map((section) => (
+          <Link key={section.label} href={section.pages[0].href} aria-current={section === currentSection ? "page" : undefined}>
+            <section.icon size={22} strokeWidth={1.8} aria-hidden />
+            <span>{section.label}</span>
+          </Link>
+        ))}
+        {can("orders.create") ? (
+          <Link href={clientOnPage ? `/orders/new?clientId=${clientOnPage}` : "/orders/new"} className="app-bottom-new" aria-label="Новый заказ">
+            <Plus size={26} strokeWidth={2.4} aria-hidden />
+          </Link>
+        ) : (
+          bottomSections[2] && (
+            <Link href={bottomSections[2].pages[0].href} aria-current={bottomSections[2] === currentSection ? "page" : undefined}>
+              {(() => {
+                const Icon = bottomSections[2].icon;
+                return <Icon size={22} strokeWidth={1.8} aria-hidden />;
+              })()}
+              <span>{bottomSections[2].label}</span>
+            </Link>
+          )
+        )}
+        {can("orders.create") &&
+          bottomSections[2] &&
+          (() => {
+            const section = bottomSections[2];
+            const Icon = section.icon;
+            return (
+              <Link href={section.pages[0].href} aria-current={section === currentSection ? "page" : undefined}>
+                <Icon size={22} strokeWidth={1.8} aria-hidden />
+                <span>{section.label}</span>
+              </Link>
+            );
+          })()}
+        <button type="button" onClick={() => setMenuOpen(true)} aria-expanded={menuOpen}>
+          <Menu size={22} strokeWidth={1.8} aria-hidden />
+          <span>Ещё</span>
+          {pendingApprovals > 0 && <span className="app-bottom-dot" />}
+        </button>
+      </nav>
+
+      {menuOpen && (
+        <div className="app-mobile-menu" role="dialog" aria-label="Меню">
+          <div className="app-mobile-menu-head">
+            {user && (
+              <span className="app-user">
+                <span className="app-avatar">{initials(user.fullName)}</span>
+                <span>
+                  <b>{user.fullName}</b>
+                  {user.role && <div className="small">{user.role.name}</div>}
+                </span>
+              </span>
+            )}
+            <button type="button" className="btn icon" onClick={() => setMenuOpen(false)} aria-label="Закрыть меню">
+              <X size={20} aria-hidden />
+            </button>
+          </div>
+          <nav onClick={() => setMenuOpen(false)}>
+            {groups.map((group, index) => (
+              <div key={group.title ?? index} className="app-nav-group">
+                {group.title && <div className="app-nav-title">{group.title}</div>}
+                {group.sections.map(renderSection)}
+              </div>
+            ))}
+            {settings.pages.length > 0 && <div className="app-nav-group">{renderSection(settings)}</div>}
+          </nav>
+          <div style={{ display: "flex", gap: 8, padding: "12px 16px 24px" }}>
+            <button type="button" className="btn" style={{ flex: 1 }} onClick={toggleTheme}>
+              <Moon size={18} aria-hidden /> Тема
+            </button>
+            <button type="button" className="btn" style={{ flex: 1 }} onClick={() => logout().then(() => router.replace("/login"))}>
+              <LogOut size={18} aria-hidden /> Выйти
+            </button>
+          </div>
+        </div>
+      )}
 
       {back && (
         <Link href={back.href} className="app-back">
@@ -304,10 +441,17 @@ export function AppHeader({ title, subtitle, hint, actions, titleAside, back, re
               {titleAside}
             </div>
           ) : (
-            <h1>{title}</h1>
+            <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+              <h1>{title}</h1>
+              {hint && (
+                <button type="button" className="hint-toggle" aria-expanded={hintOpen} aria-label="Как пользоваться этим экраном" title="Подсказка" onClick={() => setHintOpen((v) => !v)}>
+                  ?
+                </button>
+              )}
+            </div>
           )}
           {subtitle && <p className="app-subtitle">{subtitle}</p>}
-          {hint && <p className="hint">{hint}</p>}
+          {hint && hintOpen && <p className="hint">{hint}</p>}
         </div>
         {actions && <div className="page-head-actions">{actions}</div>}
       </div>

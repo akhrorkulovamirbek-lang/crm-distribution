@@ -8,7 +8,7 @@ import { api, ApiError, type ApprovalType, type DashboardData, type ReportResult
 import { AppHeader } from "@/components/app-header";
 import { FinanceOverview, PRESETS, presetRange, type PresetKey } from "@/components/overview/finance-overview";
 import { StatusBadge, type BadgeTone } from "@/components/status-badge";
-import { formatCompact, formatQuantity, longDay } from "@/lib/format";
+import { formatCompact, formatMoney, formatQuantity, longDay, unitShort } from "@/lib/format";
 
 const APPROVAL_TYPE_LABELS: Record<ApprovalType, string> = {
   CREDIT_LIMIT_EXCEEDED: "Превышение лимита",
@@ -27,6 +27,8 @@ const STOCK_STATE: Record<NonNullable<DashboardData["stock"]>["rows"][number]["s
 
 /** How many rows "Требует вашего внимания" shows before it stops being a glance. */
 const ATTENTION_ROWS = 6;
+/** …of which this many show at first, so the money figures below stay on the first screen. */
+const ATTENTION_FOLDED = 3;
 
 interface AttentionItem {
   key: string;
@@ -75,7 +77,7 @@ function buildAttention(attention: DashboardData["attention"]): AttentionItem[] 
       tone: "warning" as const,
       badge: "Остаток",
       title: s.sku,
-      text: `Осталось ${formatQuantity(s.available)} ${s.unit} на складе ${s.warehouseName}`,
+      text: `Осталось ${formatQuantity(s.available)} ${unitShort(s.unit)} на складе ${s.warehouseName}`,
       href: `/products/${s.productId}`,
       action: "Открыть",
     })),
@@ -89,8 +91,12 @@ export default function DashboardPage() {
   const [managers, setManagers] = useState<ReportResult | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [preset, setPreset] = useState<PresetKey>("month");
+  const [showAllAttention, setShowAllAttention] = useState(false);
   const [range, setRange] = useState<{ from: string; to: string } | null>(null); // null: server default = this month
   const canSeeSales = can("orders.view");
+  const canEditPrices = can("products.price.edit");
+  // prices change daily: until today's are entered, the overview says so first
+  const [pricesStale, setPricesStale] = useState<string | null>(null);
 
   useEffect(() => {
     if (!isLoading && !user) router.replace("/login");
@@ -103,6 +109,25 @@ export default function DashboardPage() {
       .then(setData)
       .catch((err) => setError(err instanceof ApiError ? err.message : "Ошибка загрузки"));
   }, [accessToken]);
+
+  useEffect(() => {
+    if (!accessToken || !canEditPrices) return;
+    api
+      .getDayPriceTable(accessToken)
+      .then((t) => {
+        const listStale = t.products.filter((p) => p.listSince !== t.today);
+        // a client with its own price must get today's — one left on the general list needs nothing
+        const clientsStale = t.clients.filter(
+          (c) => Object.values(c.prices).some((v) => v && v.price !== null) && !Object.values(c.prices).some((v) => v?.since === t.today),
+        );
+        const parts = [
+          listStale.length > 0 ? (listStale.length === t.products.length ? "общий прайс" : `общий прайс: ${listStale.map((p) => p.name).join(", ")}`) : null,
+          clientsStale.length > 0 ? `клиентов: ${clientsStale.length}` : null,
+        ].filter(Boolean);
+        setPricesStale(parts.length > 0 ? `Не обновлены — ${parts.join(" · ")}` : null);
+      })
+      .catch(() => undefined);
+  }, [accessToken, canEditPrices]);
 
   // "Продажи по менеджерам" is the managers report for the current month
   useEffect(() => {
@@ -121,8 +146,13 @@ export default function DashboardPage() {
     );
   }
 
-  const attention = data ? buildAttention(data.attention) : [];
-  const showsAttention = data && Object.values(data.attention).some((block) => block !== null);
+  const attention: AttentionItem[] = [
+    ...(pricesStale
+      ? [{ key: "prices-today", tone: "warning" as const, badge: "Цены", title: "Цены на сегодня не внесены", text: pricesStale, href: "/prices", action: "Внести цены" }]
+      : []),
+    ...(data ? buildAttention(data.attention) : []),
+  ];
+  const showsAttention = data && (pricesStale !== null || Object.values(data.attention).some((block) => block !== null));
 
   return (
     <main>
@@ -166,7 +196,7 @@ export default function DashboardPage() {
                   Срочных дел нет — всё спокойно.
                 </p>
               )}
-              {attention.map((item) => (
+              {(showAllAttention ? attention : attention.slice(0, ATTENTION_FOLDED)).map((item) => (
                 <div
                   key={item.key}
                   className="row"
@@ -183,11 +213,16 @@ export default function DashboardPage() {
                     <div style={{ fontWeight: 600, overflowWrap: "anywhere" }}>{item.title}</div>
                     <div className="small">{item.text}</div>
                   </div>
-                  <Link href={item.href} className="btn" style={{ height: 36 }}>
-                    {item.action}
+                  <Link href={item.href} className="btn ghost sm" style={{ color: "var(--accent-ink)" }}>
+                    {item.action} →
                   </Link>
                 </div>
               ))}
+              {attention.length > ATTENTION_FOLDED && (
+                <button type="button" className="btn sm ghost" style={{ margin: "6px 20px 12px" }} onClick={() => setShowAllAttention((v) => !v)}>
+                  {showAllAttention ? "Свернуть" : `Показать все (${attention.length})`}
+                </button>
+              )}
             </section>
           )}
 
@@ -240,7 +275,18 @@ export default function DashboardPage() {
                               <td className="num">{formatQuantity(row.onHand)}</td>
                               <td className="num muted">{formatQuantity(row.reserved)}</td>
                               <td className="num">
-                                <strong>{formatQuantity(row.available)}</strong> <span className="small">{row.unit}</span>
+                                {(() => {
+                                  // bags are also shown in tonnes, so a bag product doesn't look 15× bigger than bulk
+                                  const kg = Number(/(\d+(?:[.,]\d+)?)\s*кг/i.exec(row.productName)?.[1]?.replace(",", ".") ?? 0);
+                                  const isTonnes = unitShort(row.unit) === "т";
+                                  return (
+                                    <>
+                                      <strong>{isTonnes || !kg ? formatQuantity(row.available) : formatQuantity((row.available * kg) / 1000)}</strong>{" "}
+                                      <span className="small">{isTonnes || !kg ? unitShort(row.unit) : "т"}</span>
+                                      {!isTonnes && kg > 0 && <div className="small">{formatQuantity(row.available)} {row.unit}</div>}
+                                    </>
+                                  );
+                                })()}
                               </td>
                               <td>
                                 <StatusBadge tone={STOCK_STATE[row.state].tone}>{STOCK_STATE[row.state].label}</StatusBadge>
@@ -272,8 +318,8 @@ export default function DashboardPage() {
                   <tr>
                     <th>Менеджер</th>
                     <th className="num">Заказов</th>
-                    <th className="num">Сумма</th>
-                    <th className="num">Отгружено</th>
+                    <th className="num">Сумма заказов</th>
+                    <th className="num" title="Какая часть заказанного уже отгружена">Отгружено, %</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -284,7 +330,7 @@ export default function DashboardPage() {
                       <tr key={String(row.group)}>
                         <td>{row.group}</td>
                         <td className="num">{row.orders}</td>
-                        <td className="num">{formatCompact(ordered)}</td>
+                        <td className="num" title={formatMoney(ordered)}>{formatCompact(ordered)}</td>
                         <td className="num">{ordered > 0 ? `${Math.round((shipped / ordered) * 100)}%` : "—"}</td>
                       </tr>
                     );

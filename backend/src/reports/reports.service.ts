@@ -10,6 +10,7 @@ import { buildSpreadsheet, type CellValue, type SpreadsheetFormat } from '../com
 import { buildReportWorkbook } from '../common/report-workbook.js';
 import { APPROVAL_TYPE_LABELS, STOCK_MOVEMENT_LABELS, label } from '../common/labels.js';
 import { SALES_GROUPINGS, SalesStatsService, type SalesGroupBy } from './sales-stats.service.js';
+import { tonnesOf } from '../common/units.js';
 import { DailyMonitorService, type MonitorClientRow, type MonitorData } from './daily-monitor.service.js';
 
 export type ReportColumnType = 'text' | 'number' | 'money' | 'date' | 'datetime';
@@ -43,6 +44,7 @@ export interface ReportParams {
   to?: string;
   groupBy?: string;
   clientId?: string;
+  supplierId?: string;
 }
 
 interface ReportDefinition {
@@ -60,6 +62,8 @@ interface ReportDefinition {
   workbook?(user: AuthenticatedUser, params: ReportParams): Promise<{ buffer: Buffer; fileName: string }>;
   /** Asks for one client (`clientId`). */
   usesClient?: boolean;
+  /** Asks for one supplier (`supplierId`). */
+  usesSupplier?: boolean;
   /** May return its own `title` (e.g. with the client's name in it). */
   run(user: AuthenticatedUser, params: ReportParams): Promise<Omit<ReportResult, 'key' | 'title'> & { title?: string }>;
 }
@@ -69,12 +73,6 @@ const ORDER_SCOPE_FIELDS = { ownerField: 'assignedManagerId', regionField: 'regi
 /** "2026-10-17" → "17.10.2026" */
 const dmy = (day: string) => day.split('-').reverse().join('.');
 
-/** Quantity in `unit` → tonnes; for a product not sold by weight, the quantity itself. */
-function toTonnes(quantity: Prisma.Decimal, unit: string): number {
-  const u = unit.trim().toLowerCase();
-  if (u === 'кг' || u.startsWith('килограмм')) return quantity.div(1000).toNumber();
-  return quantity.toNumber();
-}
 const CLIENT_SCOPE_FIELDS = { ownerField: 'assignedManagerId', regionField: 'regionId' } as const;
 
 const SALES_GROUP_LABELS: Record<SalesGroupBy, string> = {
@@ -121,6 +119,7 @@ export class ReportsService {
         usesPeriod: r.usesPeriod,
         usesDay: r.usesDay ?? false,
         usesClient: r.usesClient ?? false,
+        usesSupplier: r.usesSupplier ?? false,
         groupByOptions: r.groupByOptions ?? null,
       }));
   }
@@ -230,6 +229,226 @@ export class ReportsService {
     };
   }
 
+  /** One client, everything in date order: what was taken (grade, packaging, tonnes, truck, price)
+   * and what was paid (how), with the debt after every line — the plant's «акт сверки». Built from
+   * the money ledger, so the balance is exactly the one on «Долги». */
+  private async clientStatementReport(user: AuthenticatedUser, params: ReportParams) {
+    const columns: ReportColumn[] = [
+      { key: 'date', label: 'Дата', type: 'datetime' },
+      text('event', 'Событие'),
+      text('legalEntity', 'Юрлицо'),
+      text('grade', 'Марка'),
+      text('packaging', 'Упаковка'),
+      number('tonnes', 'Тоннаж, т'),
+      text('vehicle', 'Машина'),
+      money('price', 'Цена за т'),
+      money('charged', 'Начислено'),
+      money('paid', 'Оплачено'),
+      text('method', 'Способ оплаты'),
+      text('comment', 'Комментарий'),
+      money('balance', 'Долг после'),
+    ];
+    if (!params.clientId) return { period: null, columns, rows: [], totals: null };
+    const client = await this.prisma.client.findFirst({
+      where: { id: params.clientId, organizationId: user.organizationId, ...buildScopeWhere(user, 'clients.view', CLIENT_SCOPE_FIELDS) },
+      select: { name: true, legalEntities: { select: { id: true, name: true } } },
+    });
+    if (!client) throw new NotFoundException('Клиент не найден');
+    const entityName = new Map(client.legalEntities.map((le) => [le.id, le.name]));
+    const multiEntity = client.legalEntities.length > 1;
+
+    const txs = await this.prisma.financialTransaction.findMany({
+      where: { organizationId: user.organizationId, legalEntityId: { in: client.legalEntities.map((le) => le.id) } },
+      orderBy: { createdAt: 'asc' },
+    });
+    const ids = (resource: string) => txs.filter((t) => t.relatedResource === resource && t.relatedResourceId).map((t) => t.relatedResourceId!);
+    const [shipments, payments] = await Promise.all([
+      this.prisma.shipment.findMany({
+        where: { id: { in: ids('Shipment') } },
+        select: {
+          id: true,
+          shippedAt: true,
+          vehicleNumber: true,
+          order: { select: { orderNumber: true, packaging: true } },
+          items: { select: { quantity: true, orderItem: { select: { unit: true, price: true, product: { select: { name: true } } } } } },
+        },
+      }),
+      this.prisma.payment.findMany({ where: { id: { in: ids('Payment') } }, select: { id: true, paymentDate: true, method: true, comment: true } }),
+    ]);
+    const shipmentOf = new Map(shipments.map((x) => [x.id, x]));
+    const paymentOf = new Map(payments.map((x) => [x.id, x]));
+    const EVENT: Record<string, string> = { INITIAL_DEBT: 'Начальный долг', ADJUSTMENT: 'Корректировка', WRITE_OFF: 'Списание долга' };
+
+    type Line = { at: Date; row: ReportRow; delta: number };
+    const lines: Line[] = [];
+    for (const t of txs) {
+      const amount = t.amount.toNumber();
+      const base = { legalEntity: multiEntity ? (entityName.get(t.legalEntityId) ?? '') : '', comment: t.comment ?? '' };
+      const sh = t.relatedResource === 'Shipment' ? shipmentOf.get(t.relatedResourceId ?? '') : undefined;
+      const pay = t.relatedResource === 'Payment' ? paymentOf.get(t.relatedResourceId ?? '') : undefined;
+      if (sh) {
+        // one line per grade on the truck; the ledger amount is the truck's total
+        sh.items.forEach((item, i) => {
+          const value = item.quantity.mul(item.orderItem.price).toNumber();
+          const tonnes = tonnesOf(item.quantity, item.orderItem.unit, item.orderItem.product.name);
+          const charged = i === sh.items.length - 1 ? amount - sh.items.slice(0, -1).reduce((acc, x) => acc + x.quantity.mul(x.orderItem.price).toNumber(), 0) : value;
+          lines.push({
+            at: sh.shippedAt,
+            delta: charged,
+            row: {
+              ...base,
+              event: `Отгрузка · ${sh.order.orderNumber}`,
+              grade: item.orderItem.product.name,
+              packaging: sh.order.packaging === 'BULK' ? 'россыпь' : sh.order.packaging === 'BAG' ? 'мешки' : '',
+              tonnes,
+              vehicle: sh.vehicleNumber ?? '',
+              price: tonnes > 0 ? Math.round((value / tonnes) * 100) / 100 : item.orderItem.price.toNumber(),
+              charged,
+              paid: null,
+              method: '',
+            },
+          });
+        });
+      } else if (pay) {
+        lines.push({
+          at: pay.paymentDate,
+          delta: amount,
+          row: { ...base, event: 'Оплата', grade: '', packaging: '', tonnes: null, vehicle: '', price: null, charged: null, paid: -amount, method: pay.method, comment: pay.comment ?? base.comment },
+        });
+      } else {
+        lines.push({
+          at: t.createdAt,
+          delta: amount,
+          row: {
+            ...base,
+            event: EVENT[t.type] ?? 'Операция',
+            grade: '',
+            packaging: '',
+            tonnes: null,
+            vehicle: '',
+            price: null,
+            charged: amount > 0 ? amount : null,
+            paid: amount < 0 ? -amount : null,
+            method: '',
+          },
+        });
+      }
+    }
+    lines.sort((a, b) => a.at.getTime() - b.at.getTime());
+
+    const first = lines[0]?.at;
+    const period = parsePeriod(params.from || (first ? dayKey(first) : undefined), params.to);
+    let balance = 0;
+    for (const l of lines) if (l.at < period.from) balance += l.delta;
+    const opening = balance;
+    const rows: ReportRow[] = [];
+    if (opening !== 0) {
+      rows.push({ date: period.from.toISOString(), event: 'Остаток на начало', legalEntity: '', grade: '', packaging: '', tonnes: null, vehicle: '', price: null, charged: null, paid: null, method: '', comment: '', balance: opening });
+    }
+    for (const l of lines) {
+      if (l.at < period.from || l.at > period.to) continue;
+      balance += l.delta;
+      rows.push({ date: l.at.toISOString(), ...l.row, balance: Math.round(balance * 100) / 100 });
+    }
+    if (!multiEntity) columns.splice(2, 1);
+
+    const inPeriod = rows.filter((r) => r.event !== 'Остаток на начало');
+    const taken = sum(inPeriod, 'charged');
+    const paid = sum(inPeriod, 'paid');
+    const tonnes = sum(inPeriod, 'tonnes');
+    const fmt = (n: number, digits = 0) => n.toLocaleString('ru-RU', { maximumFractionDigits: digits });
+    return {
+      title: `Отчёт по клиенту: ${client.name}`,
+      period: periodOf(period),
+      columns,
+      rows,
+      totals: { event: 'Итого за период', tonnes, charged: taken, paid, balance: Math.round(balance * 100) / 100 },
+      summary: [
+        { label: 'Взял', value: `${fmt(tonnes, 3)} т на ${fmt(taken)}` },
+        { label: 'Оплатил', value: fmt(paid) },
+        ...(opening !== 0 ? [{ label: opening < 0 ? 'Предоплата на начало' : 'Долг на начало', value: fmt(Math.abs(opening)) }] : []),
+        { label: balance < 0 ? 'Предоплата на конец' : 'Долг на конец', value: fmt(Math.abs(balance)) },
+      ],
+    };
+  }
+
+  /** One supplier, everything in date order: what came in (material, quantity, price) and what we
+   * paid (how), with what we owe after every line. */
+  private async supplierStatementReport(user: AuthenticatedUser, params: ReportParams) {
+    const columns: ReportColumn[] = [
+      { key: 'date', label: 'Дата', type: 'datetime' },
+      text('event', 'Событие'),
+      text('material', 'Что'),
+      number('quantity', 'Количество'),
+      text('unit', 'Ед.'),
+      money('price', 'Цена за ед.'),
+      money('received', 'Получили на сумму'),
+      money('paid', 'Заплатили'),
+      text('method', 'Способ оплаты'),
+      text('comment', 'Комментарий'),
+      money('balance', 'Мы должны после'),
+    ];
+    if (!params.supplierId) return { period: null, columns, rows: [], totals: null };
+    const supplier = await this.prisma.supplier.findFirst({ where: { id: params.supplierId, organizationId: user.organizationId }, select: { name: true } });
+    if (!supplier) throw new NotFoundException('Поставщик не найден');
+    const txs = await this.prisma.supplierTransaction.findMany({
+      where: { organizationId: user.organizationId, supplierId: params.supplierId },
+      orderBy: [{ date: 'asc' }, { createdAt: 'asc' }],
+    });
+    const products = await this.prisma.product.findMany({
+      where: { id: { in: txs.map((t) => t.productId).filter((x): x is string => !!x) } },
+      select: { id: true, name: true },
+    });
+    const productName = new Map(products.map((p) => [p.id, p.name]));
+    const METHOD: Record<string, string> = { CASH: 'Наличные', TRANSFER: 'Перечисление', GOODS: 'Цементом' };
+
+    const first = txs[0]?.date;
+    const period = parsePeriod(params.from || (first ? dayKey(first) : undefined), params.to);
+    let balance = 0;
+    for (const t of txs) if (t.date < period.from) balance += t.amount.toNumber();
+    const opening = balance;
+    const rows: ReportRow[] = [];
+    if (opening !== 0) {
+      rows.push({ date: period.from.toISOString(), event: 'Остаток на начало', material: '', quantity: null, unit: '', price: null, received: null, paid: null, method: '', comment: '', balance: opening });
+    }
+    for (const t of txs) {
+      if (t.date < period.from || t.date > period.to) continue;
+      const amount = t.amount.toNumber();
+      balance += amount;
+      const qty = t.quantity?.toNumber() ?? null;
+      rows.push({
+        date: t.date.toISOString(),
+        event: t.type === 'PURCHASE' ? 'Приход' : t.type === 'PAYMENT' ? (t.method === 'GOODS' ? 'Оплата цементом' : 'Оплата') : 'Корректировка',
+        material: (t.productId ? productName.get(t.productId) : null) ?? t.material ?? '',
+        quantity: qty,
+        unit: t.unit ? t.unit.replace(/^тонн.*/i, 'т') : '',
+        price: t.type === 'PURCHASE' && qty ? Math.round((amount / qty) * 100) / 100 : null,
+        received: amount > 0 ? amount : null,
+        paid: amount < 0 ? -amount : null,
+        method: t.method ? (METHOD[t.method] ?? t.method) : '',
+        comment: t.comment ?? '',
+        balance: Math.round(balance * 100) / 100,
+      });
+    }
+    const inPeriod = rows.filter((r) => r.event !== 'Остаток на начало');
+    const received = sum(inPeriod, 'received');
+    const paid = sum(inPeriod, 'paid');
+    const fmt = (n: number) => n.toLocaleString('ru-RU', { maximumFractionDigits: 0 });
+    return {
+      title: `Отчёт по поставщику: ${supplier.name}`,
+      period: periodOf(period),
+      columns,
+      rows,
+      totals: { event: 'Итого за период', received, paid, balance: Math.round(balance * 100) / 100 },
+      summary: [
+        { label: 'Получили', value: fmt(received) },
+        { label: 'Заплатили', value: fmt(paid) },
+        ...(opening !== 0 ? [{ label: opening < 0 ? 'Переплата на начало' : 'Мы должны на начало', value: fmt(Math.abs(opening)) }] : []),
+        { label: balance < 0 ? 'Переплата на конец' : 'Мы должны на конец', value: fmt(Math.abs(balance)) },
+      ],
+    };
+  }
+
   /** Everything one client took from the plant: a row per truck (per product on it), with the
    * grade, навал/мешок, tonnes, truck, price per tonne and sum. Without dates — the whole history. */
   private async clientHistoryReport(user: AuthenticatedUser, params: ReportParams) {
@@ -301,7 +520,7 @@ export class ReportsService {
     for (const s of shipments) {
       for (const item of s.items) {
         const amount = item.quantity.mul(item.orderItem.price);
-        const tonnes = toTonnes(item.quantity, item.orderItem.unit);
+        const tonnes = tonnesOf(item.quantity, item.orderItem.unit, item.orderItem.product.name);
         rows.push({
           shippedAt: s.shippedAt.toISOString(),
           waybill: `${s.order.orderNumber}-${waybill.get(s.id) ?? 1}`,
@@ -341,6 +560,136 @@ export class ReportsService {
       rows,
       totals: { shippedAt: 'Итого', tonnes: sum(rows, 'tonnes'), amount: sum(rows, 'amount') },
       summary,
+    };
+  }
+
+  /** Every dealer over the period: plan against fact, money shipped and paid, debt and bonus now.
+   * Plan = the monthly plans of the months inside the period; fact = shipments in the period. */
+  private async dealersReport(user: AuthenticatedUser, params: ReportParams) {
+    const period = parsePeriod(params.from, params.to);
+    const dealers = await this.prisma.client.findMany({
+      where: { organizationId: user.organizationId, clientType: 'DEALER', ...buildScopeWhere(user, 'clients.view', CLIENT_SCOPE_FIELDS) },
+      select: {
+        id: true,
+        name: true,
+        region: { select: { name: true } },
+        assignedManager: { select: { fullName: true } },
+        legalEntities: { select: { id: true } },
+        _count: { select: { dealerClients: true } },
+      },
+      orderBy: { name: 'asc' },
+    });
+    const ids = dealers.map((d) => d.id);
+
+    const shipped = await this.prisma.shipmentItem.findMany({
+      where: {
+        shipment: {
+          shippedAt: { gte: period.from, lte: period.to },
+          order: { clientId: { in: ids }, organizationId: user.organizationId, ...buildScopeWhere(user, 'orders.view', ORDER_SCOPE_FIELDS) },
+        },
+      },
+      select: {
+        quantity: true,
+        orderItem: { select: { unit: true, price: true, product: { select: { name: true } } } },
+        shipment: { select: { order: { select: { clientId: true } } } },
+      },
+    });
+    const fact = new Map<string, { tonnes: number; amount: number }>();
+    for (const s of shipped) {
+      const id = s.shipment.order.clientId;
+      const f = fact.get(id) ?? { tonnes: 0, amount: 0 };
+      f.tonnes += tonnesOf(s.quantity, s.orderItem.unit, s.orderItem.product.name);
+      f.amount += s.quantity.mul(s.orderItem.price).toNumber();
+      fact.set(id, f);
+    }
+
+    const months: string[] = [];
+    for (let m = period.fromDay.slice(0, 7); m <= period.toDay.slice(0, 7); ) {
+      months.push(m);
+      const [y, mm] = m.split('-').map(Number);
+      m = mm === 12 ? `${y + 1}-01` : `${y}-${String(mm + 1).padStart(2, '0')}`;
+    }
+    const plans = await this.prisma.salesPlan.groupBy({ by: ['clientId'], where: { clientId: { in: ids }, month: { in: months } }, _sum: { tonnes: true } });
+    const planOf = new Map(plans.map((p) => [p.clientId, p._sum.tonnes?.toNumber() ?? 0]));
+
+    const seesMoney = 'finance.debt.view' in user.permissionScopes;
+    const leIds = dealers.flatMap((d) => d.legalEntities.map((le) => le.id));
+    const paidRows = seesMoney
+      ? await this.prisma.payment.groupBy({ by: ['legalEntityId'], where: { legalEntityId: { in: leIds }, paymentDate: { gte: period.from, lte: period.to } }, _sum: { amount: true } })
+      : [];
+    const debtRows = seesMoney ? await this.prisma.financialTransaction.groupBy({ by: ['legalEntityId'], where: { legalEntityId: { in: leIds } }, _sum: { amount: true } }) : [];
+    const paidByLe = new Map(paidRows.map((r) => [r.legalEntityId, r._sum.amount?.toNumber() ?? 0]));
+    const debtByLe = new Map(debtRows.map((r) => [r.legalEntityId, r._sum.amount?.toNumber() ?? 0]));
+
+    const bonusRows =
+      'bonuses.view' in user.permissionScopes
+        ? await this.prisma.bonusTransaction.groupBy({ by: ['clientId', 'unit'], where: { clientId: { in: ids } }, _sum: { quantity: true } })
+        : [];
+    const bonusOf = new Map<string, string>();
+    for (const b of bonusRows) {
+      const value = b._sum.quantity?.toNumber() ?? 0;
+      if (!value) continue;
+      const text = `${value.toLocaleString('ru-RU', { maximumFractionDigits: 2 })} ${b.unit}`;
+      bonusOf.set(b.clientId, bonusOf.has(b.clientId) ? `${bonusOf.get(b.clientId)}; ${text}` : text);
+    }
+
+    const round = (n: number, d = 3) => Math.round(n * 10 ** d) / 10 ** d;
+    const rows: ReportRow[] = dealers
+      .map((d) => {
+        const f = fact.get(d.id) ?? { tonnes: 0, amount: 0 };
+        const plan = planOf.get(d.id) ?? 0;
+        const sumBy = (m: Map<string, number>) => d.legalEntities.reduce((sum, le) => sum + (m.get(le.id) ?? 0), 0);
+        return {
+          dealer: d.name,
+          region: d.region.name,
+          manager: d.assignedManager.fullName,
+          subClients: d._count.dealerClients,
+          planTonnes: plan || null,
+          factTonnes: round(f.tonnes),
+          percent: plan ? Math.round((f.tonnes / plan) * 1000) / 10 : null,
+          amount: round(f.amount, 2),
+          avgPrice: f.tonnes > 0 ? Math.round((f.amount / f.tonnes) * 100) / 100 : null,
+          paid: seesMoney ? round(sumBy(paidByLe), 2) : null,
+          debt: seesMoney ? round(sumBy(debtByLe), 2) : null,
+          bonus: bonusOf.get(d.id) ?? '',
+        };
+      })
+      .sort((a, b) => Number(b.factTonnes) - Number(a.factTonnes));
+
+    const totalPlan = rows.reduce((s, r) => s + Number(r.planTonnes ?? 0), 0);
+    const totalFact = rows.reduce((s, r) => s + Number(r.factTonnes ?? 0), 0);
+    const totalAmount = rows.reduce((s, r) => s + Number(r.amount ?? 0), 0);
+    return {
+      period: periodOf(period),
+      columns: [
+        text('dealer', 'Дилер'),
+        text('region', 'Регион'),
+        text('manager', 'Менеджер'),
+        number('subClients', 'Клиентов у дилера'),
+        number('planTonnes', 'План, т'),
+        number('factTonnes', 'Факт, т'),
+        number('percent', 'Выполнение, %'),
+        money('amount', 'Сумма отгрузок'),
+        money('avgPrice', 'Средняя цена за т'),
+        ...(seesMoney ? [money('paid', 'Оплачено за период'), money('debt', 'Долг сейчас (− предоплата)')] : []),
+        text('bonus', 'Бонусы'),
+      ],
+      rows,
+      totals: {
+        dealer: 'Итого',
+        subClients: sum(rows, 'subClients'),
+        planTonnes: totalPlan || null,
+        factTonnes: round(totalFact),
+        percent: totalPlan ? Math.round((totalFact / totalPlan) * 1000) / 10 : null,
+        amount: round(totalAmount, 2),
+        avgPrice: totalFact > 0 ? Math.round((totalAmount / totalFact) * 100) / 100 : null,
+        ...(seesMoney ? { paid: sum(rows, 'paid'), debt: sum(rows, 'debt') } : {}),
+      },
+      summary: [
+        { label: 'Дилеров', value: String(rows.length) },
+        { label: 'Отгружено', value: `${round(totalFact).toLocaleString('ru-RU')} т на ${round(totalAmount, 2).toLocaleString('ru-RU')}` },
+        ...(totalPlan ? [{ label: 'План периода', value: `${totalPlan.toLocaleString('ru-RU')} т · выполнено ${Math.round((totalFact / totalPlan) * 1000) / 10}%` }] : []),
+      ],
     };
   }
 
@@ -502,6 +851,24 @@ export class ReportsService {
           this.dailyMonitor.toWorkbook(await this.dailyMonitor.build(user, this.reportDay(params)), await this.organizationName(user)),
       },
       {
+        key: 'client-statement',
+        title: 'Отчёт по клиенту',
+        group: 'Финансы',
+        permission: 'finance.debt.view',
+        usesPeriod: true,
+        usesClient: true,
+        run: (user, params) => this.clientStatementReport(user, params),
+      },
+      {
+        key: 'supplier-statement',
+        title: 'Отчёт по поставщику',
+        group: 'Финансы',
+        permission: 'suppliers.view',
+        usesPeriod: true,
+        usesSupplier: true,
+        run: (user, params) => this.supplierStatementReport(user, params),
+      },
+      {
         key: 'client-history',
         title: 'История покупок клиента',
         group: 'Продажи',
@@ -509,6 +876,14 @@ export class ReportsService {
         usesPeriod: true,
         usesClient: true,
         run: (user, params) => this.clientHistoryReport(user, params),
+      },
+      {
+        key: 'dealers',
+        title: 'Отчёт по дилерам',
+        group: 'Продажи',
+        permission: 'orders.view',
+        usesPeriod: true,
+        run: (user, params) => this.dealersReport(user, params),
       },
       {
         key: 'managers-daily',

@@ -164,7 +164,7 @@ export class DashboardService {
         const b = buckets.get(bucket(s.shippedAt)) ?? { tonnes: 0, amount: 0 };
         for (const item of s.items) {
           const value = item.quantity.mul(item.orderItem.price);
-          const t = tonnesOf(item.quantity, item.orderItem.unit);
+          const t = tonnesOf(item.quantity, item.orderItem.unit, item.orderItem.product.name);
           tonnes += t;
           amount = amount.add(value);
           b.tonnes += t;
@@ -176,7 +176,9 @@ export class DashboardService {
           clients.set(s.order.client.id, c);
 
           const product = item.orderItem.product;
-          const packaging = s.order.packaging === 'BULK' ? ' навал' : s.order.packaging === 'BAG' ? ' мешок' : '';
+          // «М400 в мешках 50 кг» already says how it is packed
+          const named = /мешк|навал/i.test(product.name);
+          const packaging = named ? '' : s.order.packaging === 'BULK' ? ' навал' : s.order.packaging === 'BAG' ? ' мешок' : '';
           const gKey = `${product.id}|${s.order.packaging ?? ''}`;
           const g = grades.get(gKey) ?? { name: `${product.name}${packaging}`, tonnes: 0, amount: 0 };
           g.tonnes += t;

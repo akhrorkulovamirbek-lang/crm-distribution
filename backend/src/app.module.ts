@@ -21,6 +21,7 @@ import { FinanceModule } from './finance/finance.module.js';
 import { ShipmentsModule } from './shipments/shipments.module.js';
 import { WeighingsModule } from './weighings/weighings.module.js';
 import { SuppliersModule } from './suppliers/suppliers.module.js';
+import { CashModule } from './cash/cash.module.js';
 import { NotificationsModule } from './notifications/notifications.module.js';
 import { BonusesModule } from './bonuses/bonuses.module.js';
 import { ImportsModule } from './imports/imports.module.js';
@@ -54,6 +55,7 @@ import { SearchModule } from './search/search.module.js';
     ShipmentsModule,
     WeighingsModule,
     SuppliersModule,
+    CashModule,
     NotificationsModule,
     BonusesModule,
     ImportsModule,

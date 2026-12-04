@@ -287,6 +287,7 @@ table.tight td {
 }
 
 /* A table inside a .panel: the panel draws the frame. */
+.card table,
 .panel table {
   border: none;
   border-radius: 0;
@@ -723,14 +724,13 @@ table.tight td {
 
 /* a page's own action next to its title (Поступление, Внести оплату, Добавить) */
 .btn.dark {
-  background: var(--ink);
+  background: var(--surface);
   border-color: var(--ink);
-  color: var(--on-ink);
+  color: var(--ink);
 }
 
 .btn.dark:hover:not(:disabled) {
-  background: var(--ink);
-  filter: brightness(1.25);
+  background: var(--surface-2);
 }
 
 .btn.ghost {
@@ -1309,6 +1309,7 @@ button.tab {
 }
 
 .plate {
+  white-space: nowrap;
   font-size: 24px;
   font-weight: 700;
   letter-spacing: 0.02em;
@@ -1857,3 +1858,827 @@ th.col-filter {
   overflow-y: auto;
   box-shadow: 0 20px 50px rgb(0 0 0 / 0.3);
 }
+
+/* An item of a small dropdown menu (row "⋯" actions). */
+.menu-item {
+  all: unset;
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 9px 10px;
+  border-radius: 8px;
+  cursor: pointer;
+  font-size: 15px;
+  color: var(--text);
+}
+
+.menu-item:hover {
+  background: var(--surface-2);
+}
+
+/* Согласования: the list on the left, the decision on the right. */
+.split-desk {
+  display: grid;
+  grid-template-columns: minmax(280px, 380px) minmax(0, 1fr);
+  gap: 18px;
+  align-items: start;
+}
+
+.desk-list {
+  max-height: calc(100vh - 230px);
+  overflow-y: auto;
+  padding: 6px;
+}
+
+.desk-item {
+  all: unset;
+  box-sizing: border-box;
+  display: grid;
+  gap: 6px;
+  width: 100%;
+  padding: 12px 14px;
+  border-radius: 10px;
+  cursor: pointer;
+  border: 1px solid transparent;
+}
+
+.desk-item:hover {
+  background: var(--surface-2);
+}
+
+.desk-item.on {
+  background: var(--accent-soft);
+  border-color: var(--accent);
+}
+
+.desk-reason {
+  font-weight: 600;
+  overflow-wrap: anywhere;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.desk-detail {
+  position: sticky;
+  top: 80px;
+}
+
+@media (max-width: 900px) {
+  .split-desk {
+    grid-template-columns: 1fr;
+  }
+
+  .desk-list {
+    max-height: 320px;
+  }
+
+  .desk-detail {
+    position: static;
+  }
+}
+
+/* Весовая on a touch screen: big targets, big numbers, the queue as cards. */
+.weigh .btn {
+  min-height: 46px;
+  font-size: 16px;
+}
+
+.weigh .input {
+  min-height: 48px;
+  font-size: 18px;
+}
+
+.queue-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 380px), 1fr));
+  gap: 14px;
+  padding: 14px;
+}
+
+.queue-card {
+  display: grid;
+  gap: 12px;
+  padding: 16px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-lg);
+  background: var(--surface);
+}
+
+.queue-card.blocked {
+  border-color: var(--danger);
+  background: color-mix(in srgb, var(--danger) 5%, var(--surface));
+}
+
+.queue-top {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.queue-place {
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  border-radius: 50%;
+  background: var(--surface-3);
+  font-weight: 700;
+  font-size: 17px;
+}
+
+.queue-actions {
+  display: flex;
+  align-items: flex-end;
+  gap: 8px;
+}
+
+.queue-weight {
+  flex: 1;
+  min-width: 0;
+  display: grid;
+  gap: 4px;
+}
+
+.queue-weight .lbl {
+  font-size: 13px;
+  color: var(--text-2);
+}
+
+.queue-actions .input {
+  flex: 1;
+  min-width: 0;
+}
+
+.queue-actions .btn {
+  min-height: 56px;
+  padding: 0 20px;
+}
+
+/* ------------------------------------------------------------------------------------------
+   Phone: a compact top bar, a bottom bar with the main sections and «Ещё», lists as cards. */
+
+.app-bottom-nav,
+.app-mobile-menu {
+  display: none;
+}
+
+@media (max-width: 768px) {
+  /* the sidebar strip and the desktop-only top-bar items give way to the bottom bar */
+  .app-sidebar {
+    display: none !important;
+  }
+
+  .app-topbar {
+    position: sticky !important;
+    top: 0;
+    z-index: 40;
+    flex-wrap: nowrap !important;
+    gap: 8px;
+    padding: 8px 12px !important;
+    background: var(--surface);
+    border-bottom: 1px solid var(--border-strong);
+  }
+
+  .app-topbar > .btn.pri,
+  .app-topbar > .btn.icon[aria-label^="Тёмная"],
+  .app-topbar > .btn.ghost.icon,
+  .app-topbar > .app-spacer {
+    display: none !important;
+  }
+
+  .app-search {
+    order: 0 !important;
+    flex: 1 1 auto !important;
+    min-width: 0;
+  }
+
+  .app-search kbd,
+  .app-search .kbd {
+    display: none;
+  }
+
+  body:has(.app-sidebar) main {
+    padding: 12px 12px 96px !important;
+  }
+
+  .page-head {
+    flex-direction: column;
+    align-items: stretch !important;
+    gap: 10px;
+  }
+
+  .page-head h1 {
+    font-size: 24px;
+  }
+
+  .page-head .hint {
+    display: none;
+  }
+
+  /* a page's actions: one row that scrolls sideways, so the order's facts start on the first screen */
+  .page-head-actions {
+    display: flex;
+    flex-wrap: nowrap;
+    gap: 8px;
+    overflow-x: auto;
+    scrollbar-width: none;
+    margin: 0 -16px;
+    padding: 0 16px 2px;
+  }
+
+  .page-head-actions > * {
+    flex: none;
+  }
+
+  .page-head-actions .btn {
+    height: 38px;
+    padding: 0 14px;
+  }
+
+  .tabs {
+    margin: 4px 0 14px !important;
+  }
+
+  .app-bottom-nav {
+    position: fixed;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    z-index: 50;
+    display: grid;
+    grid-template-columns: repeat(5, 1fr);
+    align-items: center;
+    padding: 6px 6px calc(6px + env(safe-area-inset-bottom));
+    background: var(--surface);
+    border-top: 1px solid var(--border-strong);
+    box-shadow: 0 -4px 16px rgb(0 0 0 / 0.06);
+  }
+
+  .app-bottom-nav > a,
+  .app-bottom-nav > button {
+    all: unset;
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 2px;
+    padding: 6px 0;
+    font-size: 11px;
+    color: var(--text-muted);
+    cursor: pointer;
+    text-align: center;
+  }
+
+  .app-bottom-nav > a[aria-current="page"] {
+    color: var(--accent-ink);
+    font-weight: 600;
+  }
+
+  .app-bottom-nav > a.app-bottom-new {
+    justify-self: center;
+    width: 52px;
+    height: 52px;
+    padding: 0;
+    justify-content: center;
+    border-radius: 50%;
+    background: var(--accent);
+    color: var(--on-accent);
+    box-shadow: 0 6px 16px rgb(0 0 0 / 0.18);
+    transform: translateY(-10px);
+  }
+
+  .app-bottom-dot {
+    position: absolute;
+    top: 4px;
+    right: calc(50% - 16px);
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    background: var(--danger);
+  }
+
+  .app-mobile-menu {
+    position: fixed;
+    inset: 0;
+    z-index: 90;
+    display: flex;
+    flex-direction: column;
+    overflow-y: auto;
+    background: var(--surface);
+  }
+
+  .app-mobile-menu-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 14px 16px;
+    border-bottom: 1px solid var(--border);
+  }
+
+  .app-mobile-menu .app-nav-group {
+    display: flex;
+    flex-direction: column;
+    padding: 8px 10px;
+  }
+
+  .app-mobile-menu .app-nav-title {
+    display: block;
+    padding: 6px 10px;
+  }
+
+  .app-mobile-menu .app-nav-link {
+    min-height: 46px;
+    font-size: 16px;
+  }
+
+  /* lists: every row becomes a card, every cell a "label — value" line */
+  table.mobile-cards {
+    display: block;
+    border: none;
+    background: transparent;
+    overflow: visible;
+  }
+
+  table.mobile-cards thead {
+    display: none;
+  }
+
+  table.mobile-cards tbody,
+  table.mobile-cards tfoot {
+    display: grid;
+    gap: 10px;
+  }
+
+  table.mobile-cards tr {
+    display: grid;
+    gap: 2px;
+    padding: 12px 14px;
+    border: 1px solid var(--border-strong);
+    border-radius: var(--radius-lg);
+    background: var(--surface);
+  }
+
+  table.mobile-cards td {
+    display: flex;
+    justify-content: space-between;
+    align-items: baseline;
+    gap: 12px;
+    padding: 3px 0 !important;
+    border: none !important;
+    white-space: normal !important;
+    text-align: right;
+  }
+
+  table.mobile-cards td::before {
+    content: attr(data-label);
+    flex: none;
+    color: var(--text-muted);
+    font-size: 13px;
+    text-align: left;
+  }
+
+  table.mobile-cards td[data-label=""]::before,
+  table.mobile-cards td:not([data-label])::before {
+    content: none;
+  }
+
+  /* the first cell is the card's title */
+  table.mobile-cards td:first-child {
+    display: block;
+    text-align: left;
+    font-size: 16px;
+    padding-bottom: 6px !important;
+  }
+
+  table.mobile-cards td:first-child::before {
+    content: none;
+  }
+
+  table.mobile-cards tfoot tr {
+    background: var(--surface-2);
+  }
+
+  /* forms never wider than the screen */
+  main .card,
+  main .panel,
+  main form {
+    max-width: 100%;
+    min-width: 0;
+  }
+
+  main input,
+  main select {
+    max-width: 100%;
+  }
+
+  .modal {
+    width: 100% !important;
+    max-height: calc(100vh - 16px);
+  }
+}
+
+@media (max-width: 768px) {
+  /* the title block is a column here: its desktop flex-basis would become a 360px height */
+  .page-head-text {
+    flex: none !important;
+  }
+
+  /* a grid column may shrink below its widest table; the table scrolls inside instead */
+  .split,
+  .grid2,
+  .grid3 {
+    grid-template-columns: minmax(0, 1fr) !important;
+  }
+
+  .split > *,
+  .grid2 > *,
+  .grid3 > * {
+    min-width: 0;
+  }
+}
+
+@media (max-width: 768px) {
+  /* a cell with several lines (client + legal entity): label on the left, the lines stacked right */
+  /* label on the left, the value (one or several lines) stacked on the right — no extra rows */
+  table.mobile-cards td:not(:first-child) {
+    display: grid;
+    grid-template-columns: max-content minmax(0, 1fr);
+    column-gap: 12px;
+    row-gap: 0;
+    justify-items: end;
+  }
+
+  /* the label spans the value's lines; with no row gap the unused rows take no space */
+  table.mobile-cards td:not(:first-child)::before {
+    grid-column: 1;
+    grid-row: 1 / span 3;
+    justify-self: start;
+  }
+
+  table.mobile-cards td:not(:first-child) > * {
+    grid-column: 2;
+  }
+
+  /* a phone card keeps what is checked on the go; the rest is in the client's or order's card */
+  table.mobile-cards td[data-label="Тип"],
+  table.mobile-cards td[data-label="Дилер"],
+  table.mobile-cards td[data-label="Регион"],
+  table.mobile-cards td[data-label="Юрлиц"],
+  table.mobile-cards td[data-label="Оплачено"],
+  table.mobile-cards td[data-label="Бонус"],
+  table.mobile-cards td[data-label="Менеджер"],
+  table.mobile-cards td[data-label="Упаковка"],
+  table.mobile-cards td[data-label="Цена за т"] {
+    display: none !important;
+  }
+}
+
+/* Wide lists: the first column (who / which order) stays in place while the rest scrolls sideways. */
+@media (min-width: 769px) {
+  /* the table must not clip, or it becomes the scroll box itself and nothing sticks */
+  table.sticky-first {
+    overflow: visible;
+  }
+
+  table.sticky-first th:first-child,
+  table.sticky-first td:first-child {
+    position: sticky;
+    left: 0;
+    z-index: 1;
+    background: var(--surface);
+    box-shadow: 1px 0 0 var(--border);
+  }
+
+  table.sticky-first thead th:first-child {
+    z-index: 2;
+  }
+
+  table.sticky-first tbody tr:hover > td:first-child {
+    background: var(--surface-2);
+  }
+}
+
+/* The weighbridge kiosk: one slim bar, then the queue — nothing else on the screen. */
+.kiosk-bar {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 0 14px;
+  margin-bottom: 8px;
+  border-bottom: 1px solid var(--border-strong);
+}
+
+.queue-mistake {
+  all: unset;
+  cursor: pointer;
+  padding: 4px 8px;
+  border-radius: 6px;
+  font-size: 13px;
+  color: var(--text-muted);
+}
+
+.queue-mistake:hover {
+  background: var(--surface-3);
+}
+
+main:has(> .kiosk-bar) {
+  padding: 16px 24px 32px;
+}
+
+/* on a phone the period switch scrolls sideways instead of breaking into rows */
+@media (max-width: 768px) {
+  .segmented {
+    max-width: 100%;
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+  .segmented button {
+    flex: none;
+    padding: 0 12px;
+  }
+}
+
+/* a grey placeholder while a number is on its way — reserves the space so nothing jumps */
+.skeleton {
+  border-radius: 6px;
+  background: linear-gradient(90deg, var(--surface-2) 0%, var(--border) 50%, var(--surface-2) 100%);
+  background-size: 200% 100%;
+  animation: skeleton-shine 1.4s ease-in-out infinite;
+}
+
+@keyframes skeleton-shine {
+  from { background-position: 100% 0; }
+  to { background-position: -100% 0; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .skeleton { animation: none; }
+}
+
+/* downloading a spreadsheet is a desk job — keep the phone header for the work itself */
+@media (max-width: 768px) {
+  .export-btn {
+    display: none;
+  }
+}
+
+/* Phone cards, compact: the title across the top, then the facts two to a row — label small above
+   the value — so a screen holds 4–5 records instead of 2. */
+@media (max-width: 768px) {
+  table.mobile-cards tr {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    column-gap: 12px;
+    row-gap: 8px;
+    padding: 12px 14px;
+  }
+
+  table.mobile-cards td:first-child {
+    grid-column: 1 / -1;
+    padding-bottom: 0 !important;
+  }
+
+  table.mobile-cards td:not(:first-child) {
+    display: block !important;
+    justify-items: start;
+    text-align: left !important;
+    min-width: 0;
+    font-size: 14px;
+  }
+
+  table.mobile-cards td:not(:first-child)::before {
+    display: block;
+    font-size: 11px;
+    line-height: 1.3;
+    margin-bottom: 1px;
+  }
+
+  /* the row's own buttons (edit, quick actions) sit on their own line at the end */
+  table.mobile-cards td[data-label=""],
+  table.mobile-cards td:not([data-label]):not(:first-child) {
+    grid-column: 1 / -1;
+  }
+
+  table.mobile-cards td:not(:first-child) * {
+    text-align: left !important;
+  }
+
+  /* repeated here: the block display above would otherwise bring the desk-only fields back */
+  table.mobile-cards td[data-label="Тип"],
+  table.mobile-cards td[data-label="Дилер"],
+  table.mobile-cards td[data-label="Регион"],
+  table.mobile-cards td[data-label="Юрлиц"],
+  table.mobile-cards td[data-label="Оплачено"],
+  table.mobile-cards td[data-label="Бонус"],
+  table.mobile-cards td[data-label="Менеджер"],
+  table.mobile-cards td[data-label="Упаковка"],
+  table.mobile-cards td[data-label="Цена за т"] {
+    display: none !important;
+  }
+
+  /* status tabs: one row that scrolls sideways, not three rows of wrapping */
+  .tabs {
+    flex-wrap: nowrap !important;
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+  .tabs > * {
+    flex: none;
+  }
+
+  table.mobile-cards td[data-label=""]:empty {
+    display: none !important;
+  }
+
+  /* the dealer tree mark belongs to the desktop indent */
+  table.mobile-cards td:first-child {
+    padding-left: 0 !important;
+  }
+  table.mobile-cards td:first-child > span[aria-hidden] {
+    display: none;
+  }
+}
+
+/* no keyboard shortcut on a phone — the hint only covered the placeholder */
+@media (max-width: 768px) {
+  .app-search kbd {
+    display: none;
+  }
+}
+
+/* Wide lists: the row's own buttons stay at the right edge while the columns scroll sideways. */
+@media (min-width: 769px) {
+  table.sticky-first th.row-actions,
+  table.sticky-first td.row-actions {
+    position: sticky;
+    right: 0;
+    z-index: 1;
+    background: var(--surface);
+    box-shadow: -1px 0 0 var(--border);
+  }
+
+  table.sticky-first tbody tr:hover > td.row-actions {
+    background: var(--surface-2);
+  }
+}
+
+/* no lone last word on its own line in explanations */
+p,
+.hint,
+.small {
+  text-wrap: pretty;
+}
+
+/* numbers are typed, never nudged: no spin arrows on number fields */
+input[type="number"] { -moz-appearance: textfield; appearance: textfield; }
+input[type="number"]::-webkit-outer-spin-button,
+input[type="number"]::-webkit-inner-spin-button { -webkit-appearance: none; margin: 0; }
+
+/* ------------------------------------------------------------------------------------------
+   Calm layer (2026-11-17, «шумно, слишком много элементов»): fewer lines, fewer filled shapes,
+   colour only where something needs attention. Placed last so it settles the earlier rules.
+   ------------------------------------------------------------------------------------------ */
+
+/* panels sit on the grey ground by their white alone — no outline around every block */
+.card,
+.panel {
+  border-color: transparent;
+  box-shadow: 0 0 0 1px rgba(16, 24, 40, 0.035);
+}
+.panel-head {
+  border-bottom-color: var(--border);
+}
+.panel-foot {
+  background: transparent;
+  border-top-color: var(--border);
+}
+
+/* statuses: a small dot and a word, not a coloured block in every row */
+.badge {
+  height: auto;
+  padding: 0;
+  gap: 6px;
+  background: transparent !important;
+  font-weight: 500;
+  font-size: 13px;
+}
+.badge::before {
+  content: "";
+  flex: none;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: currentColor;
+}
+.badge-neutral { color: var(--text-muted); }
+.badge-info { color: var(--accent-ink); }
+.badge-success { color: var(--success); }
+
+/* counters: quiet grey numbers */
+.count {
+  background: var(--surface-3);
+  color: var(--text-2);
+}
+.tab-count,
+.tab-count.on {
+  height: auto;
+  padding: 0;
+  background: transparent;
+  color: var(--text-muted);
+  font-weight: 400;
+}
+
+/* column filters appear when the column is pointed at, or when they are in use */
+.col-filter-icon {
+  opacity: 0;
+  transition: opacity 0.15s ease;
+}
+th:hover .col-filter-icon,
+.col-filter-btn:focus-visible .col-filter-icon,
+.col-filter-btn.on .col-filter-icon {
+  opacity: 1;
+}
+
+/* top bar: no shortcut caption; the user chip opens a small menu (тема, выйти) */
+.app-search kbd {
+  display: none;
+}
+.app-user-menu {
+  position: relative;
+}
+button.app-user {
+  font: inherit;
+  color: inherit;
+  cursor: pointer;
+  border-color: transparent;
+  background: transparent;
+}
+button.app-user:hover,
+button.app-user[aria-expanded="true"] {
+  background: var(--surface-2);
+}
+.app-user-pop {
+  position: absolute;
+  right: 0;
+  top: calc(100% + 6px);
+  z-index: 60;
+  min-width: 220px;
+  padding: 6px;
+  background: var(--surface);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius);
+  box-shadow: 0 8px 24px rgba(16, 24, 40, 0.12);
+}
+.app-user-pop button {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  height: 38px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 6px;
+  background: none;
+  font: inherit;
+  font-size: 14px;
+  color: var(--text);
+  cursor: pointer;
+  text-align: left;
+}
+.app-user-pop button:hover {
+  background: var(--surface-2);
+}
+
+/* page explanation behind a small «?» */
+.hint-toggle {
+  width: 22px;
+  height: 22px;
+  flex: none;
+  border-radius: 50%;
+  border: 1px solid var(--border-input);
+  background: var(--surface);
+  color: var(--text-muted);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1;
+  cursor: pointer;
+}
+.hint-toggle:hover,
+.hint-toggle[aria-expanded="true"] {
+  color: var(--text);
+  border-color: var(--text-muted);
+}
+
+/* tables: lighter rules, quieter headers */
+.panel table th,
+.card table th,
+table th {
+  font-weight: 500;
+  color: var(--text-muted);
+}
+
+.statement td { white-space: nowrap; }

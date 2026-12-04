@@ -227,8 +227,8 @@ function ReportsContent() {
                 Печать / PDF
               </Link>
             )}
-            <button onClick={() => handleDownload("xlsx")} disabled={!shown || downloading !== null} className="btn pri">
-              {downloading === "xlsx" ? "Готовим..." : "Excel"}
+            <button onClick={() => handleDownload("xlsx")} disabled={!shown || downloading !== null} className="btn">
+              {downloading === "xlsx" ? "Готовим..." : "Скачать Excel"}
             </button>
             {!usesDay && (
               <button onClick={() => handleDownload("csv")} disabled={!shown || downloading !== null} className="btn ghost">

@@ -3,6 +3,7 @@ import { PrismaService } from '../prisma/prisma.service.js';
 import { AuditService } from '../audit/audit.service.js';
 import { StockService } from '../stock/stock.service.js';
 import { ClientsService } from '../clients/clients.service.js';
+import { ClientTermsService } from '../clients/client-terms.service.js';
 import { CreditLimitsService } from '../credit-limits/credit-limits.service.js';
 import { FinanceService } from '../finance/finance.service.js';
 import { NotificationsService } from '../notifications/notifications.service.js';
@@ -54,6 +55,7 @@ export class OrdersService {
     private readonly audit: AuditService,
     private readonly stock: StockService,
     private readonly clientsService: ClientsService,
+    private readonly clientTerms: ClientTermsService,
     private readonly creditLimits: CreditLimitsService,
     private readonly finance: FinanceService,
     private readonly notifications: NotificationsService,
@@ -138,6 +140,8 @@ export class OrdersService {
     }
 
     const itemsData: { productId: string; quantity: Prisma.Decimal; unit: string; price: Prisma.Decimal; listPrice: Prisma.Decimal; amount: Prisma.Decimal }[] = [];
+    // the client's own prices (dealers each get theirs) are the default; a hand-typed price wins
+    const clientPrices = await this.clientTerms.currentPrices(dto.clientId);
     for (const item of dto.items) {
       const product = await this.prisma.product.findFirst({
         where: { id: item.productId, organizationId: user.organizationId, status: 'ACTIVE' },
@@ -154,7 +158,7 @@ export class OrdersService {
       }
 
       const listPrice = product.prices[0].price;
-      const price = item.price !== undefined ? new Prisma.Decimal(item.price) : listPrice;
+      const price = item.price !== undefined ? new Prisma.Decimal(item.price) : (clientPrices.get(product.id) ?? listPrice);
       itemsData.push({ productId: product.id, quantity, unit: product.unit, price, listPrice, amount: price.mul(quantity) });
     }
 
@@ -754,13 +758,14 @@ export class OrdersService {
     if (!legalEntity) throw new NotFoundException('Юридическое лицо не найдено');
 
     let orderTotal = new Prisma.Decimal(0);
+    const clientPrices = await this.clientTerms.currentPrices(legalEntity.clientId);
     for (const item of dto.items) {
       const product = await this.prisma.product.findFirst({
         where: { id: item.productId, organizationId: user.organizationId, status: 'ACTIVE' },
         include: { prices: { orderBy: { effectiveFrom: 'desc' }, take: 1 } },
       });
       if (!product) throw new BadRequestException(`Товар ${item.productId} не найден или не активен`);
-      const price = item.price !== undefined ? new Prisma.Decimal(item.price) : product.prices[0]?.price;
+      const price = item.price !== undefined ? new Prisma.Decimal(item.price) : (clientPrices.get(product.id) ?? product.prices[0]?.price);
       if (price) orderTotal = orderTotal.add(price.mul(item.quantity));
     }
 

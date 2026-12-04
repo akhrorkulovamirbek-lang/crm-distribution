@@ -20,7 +20,7 @@ export default function ProductsPage() {
   const [showCreateForm, setShowCreateForm] = useState(false);
   const [newSku, setNewSku] = useState("");
   const [newName, setNewName] = useState("");
-  const [newUnit, setNewUnit] = useState("");
+  const [newUnit, setNewUnit] = useState("тонна");
   const [newPrice, setNewPrice] = useState("");
   const [newKind, setNewKind] = useState<ProductKind>("FINISHED");
   const [createError, setCreateError] = useState<string | null>(null);
@@ -56,13 +56,13 @@ export default function ProductsPage() {
       await api.createProduct(accessToken, {
         sku: newSku,
         name: newName,
-        unit: newUnit,
+        unit: newKind === "FINISHED" ? "тонна" : newUnit,
         kind: newKind,
         price: newPrice && newKind === "FINISHED" ? Number(newPrice) : undefined,
       });
       setNewSku("");
       setNewName("");
-      setNewUnit("");
+      setNewUnit("тонна");
       setNewPrice("");
       setShowCreateForm(false);
       reload();
@@ -126,13 +126,15 @@ export default function ProductsPage() {
           </label>
           <label style={labelStyle}>
             Единица измерения
-            <input
-              value={newUnit}
+            <select
+              value={newKind === "FINISHED" ? "тонна" : newUnit}
               onChange={(e) => setNewUnit(e.target.value)}
-              placeholder="тонна, кг, шт"
-              required
+              disabled={newKind === "FINISHED"}
               style={inputStyle}
-            />
+            >
+              <option value="тонна">тонна</option>
+              {newKind === "RAW" && <option value="штука">штука (только мешки)</option>}
+            </select>
           </label>
           {canEditPrice && newKind === "FINISHED" && (
           <label style={labelStyle}>

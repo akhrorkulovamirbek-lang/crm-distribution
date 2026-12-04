@@ -1,4 +1,5 @@
-import { ForbiddenException, ConflictException, Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ForbiddenException, ConflictException, Injectable, NotFoundException } from '@nestjs/common';
+import { allowedProductUnit } from '../common/units.js';
 import { PrismaService } from '../prisma/prisma.service.js';
 import { AuditService } from '../audit/audit.service.js';
 import type { AuthenticatedUser } from '../auth/strategies/jwt.strategy.js';
@@ -63,13 +64,14 @@ export class ProductsService {
     if (dto.price !== undefined && !('products.price.edit' in user.permissionScopes)) {
       throw new ForbiddenException('Цену товара может задать только тот, у кого есть право «Изменение цен»');
     }
+    const unit = this.checkUnit(dto.kind ?? 'FINISHED', dto.unit);
     const product = await this.prisma.$transaction(async (tx) => {
       const created = await tx.product.create({
         data: {
           organizationId: user.organizationId,
           sku: dto.sku,
           name: dto.name,
-          unit: dto.unit,
+          unit,
           kind: dto.kind ?? 'FINISHED',
           category: dto.category,
           description: dto.description,
@@ -108,9 +110,10 @@ export class ProductsService {
       throw new ForbiddenException('Себестоимость может менять только тот, у кого есть право «Изменение цен»');
     }
     const before = await this.findOne(user, id);
+    const data = dto.unit !== undefined ? { ...dto, unit: this.checkUnit(before.kind, dto.unit) } : dto;
     const product = await this.prisma.product.update({
       where: { id },
-      data: dto,
+      data,
       include: CURRENT_PRICE,
     });
 
@@ -125,6 +128,18 @@ export class ProductsService {
     });
 
     return product;
+  }
+
+  private checkUnit(kind: 'FINISHED' | 'RAW', unit: string): string {
+    const allowed = allowedProductUnit(kind, unit);
+    if (!allowed) {
+      throw new BadRequestException(
+        kind === 'RAW'
+          ? 'Сырьё ведётся в тоннах, а мешки — в штуках'
+          : 'Готовая продукция ведётся только в тоннах (мешок 50 кг = 0,05 т)',
+      );
+    }
+    return allowed;
   }
 
   async getPrices(user: AuthenticatedUser, productId: string) {

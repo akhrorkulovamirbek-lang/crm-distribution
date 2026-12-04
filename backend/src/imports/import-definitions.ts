@@ -108,7 +108,7 @@ export const IMPORT_DEFINITIONS: Record<ImportType, ImportDefinition> = {
     columns: [
       { key: 'sku', header: 'Артикул', required: true, hint: 'Уникальный код товара', example: 'CEM-400' },
       { key: 'name', header: 'Название', required: true, hint: '', example: 'Цемент М400' },
-      { key: 'unit', header: 'Единица', required: true, hint: 'тонна, кг, штука, мешок…', example: 'тонна' },
+      { key: 'unit', header: 'Единица', required: true, hint: 'тонна (готовая продукция — только тонна; штуки — только для мешков-сырья)', example: 'тонна' },
       { key: 'category', header: 'Категория', hint: '', example: 'Цемент' },
       { key: 'price', header: 'Цена', hint: 'Текущая цена за единицу', example: '650000' },
       { key: 'barcode', header: 'Штрихкод', hint: '', example: '' },
@@ -139,7 +139,7 @@ export const IMPORT_DEFINITIONS: Record<ImportType, ImportDefinition> = {
       { key: 'shift', header: 'Смена', hint: 'Номер или название смены', example: '1' },
       { key: 'warehouse', header: 'Склад', hint: 'Название склада. Можно не заполнять, если склад один', example: 'Склад 1' },
       { key: 'material', header: 'Сырьё', required: true, hint: 'Название или артикул сырья из CRM', example: 'Клинкер' },
-      { key: 'quantity', header: 'Количество', required: true, hint: 'Сколько потратили, в единицах сырья (тонна, мешок…)', example: '42.5' },
+      { key: 'quantity', header: 'Количество', required: true, hint: 'Сколько потратили, в единицах сырья (тонна; мешки — в штуках)', example: '42.5' },
       { key: 'comment', header: 'Комментарий', hint: '', example: '' },
     ],
   },

@@ -6,6 +6,8 @@ import { useAuth } from "@/lib/auth-context";
 import { api, ApiError, saveFile, type ReportResult } from "@/lib/api-client";
 import { formatDateTime, formatMoney, formatQuantity } from "@/lib/format";
 
+const RECENT_ROWS = 10;
+
 /** The client's purchase history right in their card: the same "История покупок клиента" report
  * (so the card and Отчёты can never disagree), with its Excel download. */
 export function ClientPurchaseHistory({ clientId }: { clientId: string }) {
@@ -13,6 +15,8 @@ export function ClientPurchaseHistory({ clientId }: { clientId: string }) {
   const [result, setResult] = useState<{ clientId: string; data: ReportResult } | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [isDownloading, setIsDownloading] = useState(false);
+  // the latest few at a glance; the rest one click away
+  const [showAll, setShowAll] = useState(false);
 
   useEffect(() => {
     if (!accessToken) return;
@@ -56,7 +60,7 @@ export function ClientPurchaseHistory({ clientId }: { clientId: string }) {
             Печать / PDF
           </Link>
           <button type="button" onClick={download} disabled={isDownloading || rows.length === 0} className="btn sm">
-            {isDownloading ? "Готовим..." : "Excel"}
+            {isDownloading ? "Готовим..." : "Скачать Excel"}
           </button>
         </div>
       </div>
@@ -80,7 +84,7 @@ export function ClientPurchaseHistory({ clientId }: { clientId: string }) {
             </tr>
           </thead>
           <tbody>
-            {rows.map((r, i) => (
+            {(showAll ? rows : rows.slice(0, RECENT_ROWS)).map((r, i) => (
               <tr key={`${r.waybill}-${i}`}>
                 <td>{formatDateTime(String(r.shippedAt))}</td>
                 <td>{r.grade}</td>
@@ -111,6 +115,11 @@ export function ClientPurchaseHistory({ clientId }: { clientId: string }) {
             </tr>
           </tfoot>
         </table>
+      )}
+      {rows.length > RECENT_ROWS && (
+        <button type="button" className="btn sm ghost" style={{ marginTop: 10 }} onClick={() => setShowAll((v) => !v)}>
+          {showAll ? "Показать только последние" : `Показать все отгрузки (${rows.length})`}
+        </button>
       )}
     </section>
   );

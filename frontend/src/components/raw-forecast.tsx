@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import type { RawForecastRow, RawForecastStatus } from "@/lib/api-client";
-import { formatQuantity, plural } from "@/lib/format";
+import { formatQuantity, plural, unitShort } from "@/lib/format";
 import { StatusBadge } from "@/components/status-badge";
 import type { BadgeTone } from "@/components/status-badge";
 
@@ -47,14 +47,14 @@ export function RawForecastTable({ rows }: { rows: RawForecastRow[] }) {
               </Link>
               {r.dailyUsage != null && (
                 <div className="small">
-                  среднее за {daysText(r.periodDays)}: {formatQuantity(r.totalUsed)} {r.product.unit}
+                  среднее за {daysText(r.periodDays)}: {formatQuantity(r.totalUsed)} {unitShort(r.product.unit)}
                 </div>
               )}
             </td>
             <td className="num">
-              {formatQuantity(r.onHand)} <span className="small">{r.product.unit}</span>
+              {formatQuantity(r.onHand)} <span className="small">{unitShort(r.product.unit)}</span>
             </td>
-            <td className="num">{r.dailyUsage != null ? `${formatQuantity(r.dailyUsage)} ${r.product.unit}` : "—"}</td>
+            <td className="num">{r.dailyUsage != null ? `${formatQuantity(r.dailyUsage)} ${unitShort(r.product.unit)}` : "—"}</td>
             <td className="num" style={{ fontWeight: 700 }}>
               {r.daysLeft != null ? daysText(r.daysLeft) : "—"}
             </td>

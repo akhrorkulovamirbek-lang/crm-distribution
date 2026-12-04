@@ -3,9 +3,10 @@
 import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { useRouter } from "next/navigation";
 import { useAuth } from "@/lib/auth-context";
-import { api, ApiError, MONEY_METHOD_LABELS, type MoneyMethod, type ProductRecord, type SupplierRecord, type SupplierTransactionRecord, type WarehouseRecord } from "@/lib/api-client";
+import { api, ApiError, MONEY_METHOD_LABELS, type MoneyMethod, type ProductRecord, type SupplierRecord, type WarehouseRecord } from "@/lib/api-client";
 import { AppHeader } from "@/components/app-header";
-import { formatDateTime, formatMoney, formatQuantity } from "@/lib/format";
+import { CounterpartyStatement } from "@/components/counterparty-statement";
+import { formatMoney } from "@/lib/format";
 
 /** Today as YYYY-MM-DD in the browser's zone — the latest date the date picker allows. */
 function todayKey() {
@@ -169,7 +170,7 @@ function SupplierCard({
   // correction: +1 — we owe more, −1 — we owe less
   const [direction, setDirection] = useState<1 | -1>(-1);
   const [edit, setEdit] = useState({ name: "", supplies: "", inn: "", phone: "" });
-  const [history, setHistory] = useState<SupplierTransactionRecord[] | null>(null);
+  const [statementKey, setStatementKey] = useState(0);
   const [amount, setAmount] = useState("");
   const [material, setMaterial] = useState("");
   const [productId, setProductId] = useState("");
@@ -181,14 +182,6 @@ function SupplierCard({
   const [error, setError] = useState<string | null>(null);
   const [isSaving, setIsSaving] = useState(false);
 
-  const loadHistory = useCallback(() => {
-    if (!accessToken) return;
-    api.listSupplierTransactions(accessToken, supplier.id).then(setHistory).catch(() => setHistory([]));
-  }, [accessToken, supplier.id]);
-
-  useEffect(() => {
-    if (open) loadHistory();
-  }, [open, loadHistory]);
 
   async function submit(e: FormEvent) {
     e.preventDefault();
@@ -231,7 +224,7 @@ function SupplierCard({
       setDate("");
       setMode("none");
       onChanged();
-      if (open) loadHistory();
+      setStatementKey((k) => k + 1);
     } catch (err) {
       setError(err instanceof ApiError ? err.message : "Не удалось сохранить");
     } finally {
@@ -282,7 +275,7 @@ function SupplierCard({
             </>
           )}
           <button className="btn sm ghost" onClick={onToggle}>
-            {open ? "Скрыть историю" : "История"}
+            {open ? "Скрыть отчёт" : "Отчёт"}
           </button>
         </div>
       </div>
@@ -466,48 +459,7 @@ function SupplierCard({
 
       {open && (
         <div style={{ marginTop: 16 }}>
-          {history === null ? (
-            <p className="small">Загрузка...</p>
-          ) : history.length === 0 ? (
-            <p className="small">Операций пока нет.</p>
-          ) : (
-            <table className="tight">
-              <thead>
-                <tr>
-                  <th>Дата</th>
-                  <th>Операция</th>
-                  <th>Что / способ</th>
-                  <th className="num">Сумма</th>
-                  <th>Комментарий</th>
-                </tr>
-              </thead>
-              <tbody>
-                {history.map((t) => {
-                  const value = Number(t.amount);
-                  return (
-                    <tr key={t.id}>
-                      <td>{formatDateTime(t.date)}</td>
-                      <td>{t.type === "PURCHASE" ? "Приход сырья" : t.type === "PAYMENT" ? (t.method === "GOODS" ? "Оплата цементом" : "Оплата") : "Корректировка"}</td>
-                      <td>
-                        {t.type === "PURCHASE" || t.method === "GOODS"
-                          ? [t.material, t.quantity && `${formatQuantity(Number(t.quantity))} ${t.unit ?? ""}`].filter(Boolean).join(", ") || "—"
-                          : t.method
-                            ? MONEY_METHOD_LABELS[t.method]
-                            : "—"}
-                      </td>
-                      <td className="num">
-                        <strong className={value > 0 ? "neg" : undefined} style={value < 0 ? { color: "var(--success)" } : undefined}>
-                          {value > 0 ? "+" : "−"}
-                          {formatMoney(Math.abs(value))}
-                        </strong>
-                      </td>
-                      <td style={{ whiteSpace: "normal" }}>{t.comment ?? ""}</td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          )}
+          <CounterpartyStatement key={statementKey} reportKey="supplier-statement" params={{ supplierId: supplier.id }} title="Отчёт по поставщику" bare />
         </div>
       )}
     </section>

@@ -9,7 +9,7 @@ import { api, ApiError, type ProductKind, type RawForecastRow, type ProductRecor
 import { AppHeader } from "@/components/app-header";
 import { ExportButton } from "@/components/export-button";
 import { StatusBadge } from "@/components/status-badge";
-import { formatQuantity, plural } from "@/lib/format";
+import { formatQuantity, plural, unitShort } from "@/lib/format";
 import { RawForecastTable } from "@/components/raw-forecast";
 
 /** Same fallback the dashboard uses for products with no "минимальный остаток" of their own. */
@@ -104,7 +104,7 @@ export default function WarehousesPage() {
           comment: receiptComment.trim() || undefined,
         });
         const supplier = suppliers.find((x) => x.id === receiptSupplierId);
-        setSavedNote(`Принято: ${product?.name}, ${formatQuantity(Number(receiptQuantity))} ${product?.unit}. Долг поставщику «${supplier?.name}» вырос на ${Number(receiptAmount).toLocaleString("ru-RU")}.`);
+        setSavedNote(`Принято: ${product?.name}, ${formatQuantity(Number(receiptQuantity))} ${unitShort(product?.unit)}. Долг поставщику «${supplier?.name}» вырос на ${Number(receiptAmount).toLocaleString("ru-RU")}.`);
       } else {
         const writeOff = form === "writeoff";
         const saved = await api.adjustStock(accessToken, {
@@ -115,7 +115,7 @@ export default function WarehousesPage() {
           comment: writeOff ? `В производство${receiptComment.trim() ? `: ${receiptComment.trim()}` : ""}` : receiptComment.trim() || undefined,
         });
         setSavedNote(
-          `${writeOff ? "Списано в производство" : "Принято"}: ${saved.product.name}, ${formatQuantity(Number(receiptQuantity))} ${saved.product.unit}. Теперь на складе ${formatQuantity(Number(saved.quantityOnHand))}.`,
+          `${writeOff ? "Списано в производство" : "Принято"}: ${saved.product.name}, ${formatQuantity(Number(receiptQuantity))} ${unitShort(saved.product.unit)}. Теперь на складе ${formatQuantity(Number(saved.quantityOnHand))}.`,
         );
       }
       setReceiptAmount("");
@@ -251,7 +251,7 @@ export default function WarehousesPage() {
           Заканчиваются
         </button>
         <span className="app-spacer" />
-        <ExportButton type="stocks" label="Экспорт" filters={{ warehouseId: warehouseFilter || undefined }} requires={["warehouse.export", "warehouse.view"]} />
+        <ExportButton type="stocks" filters={{ warehouseId: warehouseFilter || undefined }} requires={["warehouse.export", "warehouse.view"]} />
         {canEdit && (
           <button type="button" className="btn" onClick={() => openForm("warehouse")}>
             Добавить склад
@@ -282,7 +282,7 @@ export default function WarehousesPage() {
               </option>
               {tabProducts.map((p) => (
                 <option key={p.id} value={p.id}>
-                  {p.name} ({p.sku}), {p.unit}
+                  {p.name} ({p.sku}), {unitShort(p.unit)}
                 </option>
               ))}
             </select>
@@ -389,14 +389,14 @@ export default function WarehousesPage() {
               </td>
               {isRaw ? (
                 <td className="num" style={{ fontWeight: 700 }}>
-                  {formatQuantity(Number(stock.quantityOnHand))} <span className="small" style={{ fontWeight: 400 }}>{stock.product.unit}</span>
+                  {formatQuantity(Number(stock.quantityOnHand))} <span className="small" style={{ fontWeight: 400 }}>{unitShort(stock.product.unit)}</span>
                 </td>
               ) : (
                 <>
                   <td className="num">{formatQuantity(Number(stock.quantityOnHand))}</td>
                   <td className="num">{Number(stock.quantityReserved) > 0 ? formatQuantity(Number(stock.quantityReserved)) : "—"}</td>
                   <td className="num" style={{ fontWeight: 700 }}>
-                    {formatQuantity(available)} <span className="small" style={{ fontWeight: 400 }}>{stock.product.unit}</span>
+                    {formatQuantity(available)} <span className="small" style={{ fontWeight: 400 }}>{unitShort(stock.product.unit)}</span>
                   </td>
                 </>
               )}

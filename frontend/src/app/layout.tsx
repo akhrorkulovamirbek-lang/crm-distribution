@@ -20,12 +20,17 @@ export const metadata: Metadata = {
  * (The switch itself lives in the top bar — see theme.ts.) */
 const THEME_INIT = `try{if(localStorage.getItem("crm.theme")==="dark")document.documentElement.dataset.theme="dark"}catch(e){}`;
 
+/** The mouse wheel over a focused number field would silently change a price or a tonnage —
+ * it scrolls the page instead. */
+const NUMBER_WHEEL_GUARD = `document.addEventListener("wheel",function(e){var t=e.target;if(t&&t.tagName==="INPUT"&&t.type==="number"&&t===document.activeElement)t.blur()},{passive:true})`;
+
 export default function RootLayout({ children }: LayoutProps<"/">) {
   return (
     // suppressHydrationWarning: the script above may add data-theme before React hydrates <html>.
     <html lang="ru" className={uiFont.variable} suppressHydrationWarning>
       <head>
         <script dangerouslySetInnerHTML={{ __html: THEME_INIT }} />
+        <script dangerouslySetInnerHTML={{ __html: NUMBER_WHEEL_GUARD }} />
       </head>
       <body>
         <AuthProvider>{children}</AuthProvider>

@@ -6,6 +6,7 @@ import Link from "next/link";
 import { useAuth } from "@/lib/auth-context";
 import { api, ApiError, type DebtListEntry } from "@/lib/api-client";
 import { AppHeader } from "@/components/app-header";
+import { PaymentDialog } from "@/components/client-actions";
 import { ExportButton } from "@/components/export-button";
 import { StatusBadge } from "@/components/status-badge";
 import { formatCompact, formatMoney, plural } from "@/lib/format";
@@ -17,6 +18,7 @@ export default function DebtsPage() {
   const [debts, setDebts] = useState<DebtListEntry[]>([]);
   const [listError, setListError] = useState<string | null>(null);
   const [onlyOverdue, setOnlyOverdue] = useState(false);
+  const [showPrepaid, setShowPrepaid] = useState(false);
 
   useEffect(() => {
     if (!isLoading && !user) router.replace("/login");
@@ -31,6 +33,10 @@ export default function DebtsPage() {
   }
 
   useEffect(reload, [accessToken, onlyOverdue]);
+
+  // the payment dialog opens right here; null client — pick one in the dialog
+  const [paying, setPaying] = useState<{ client: { id: string; name: string } | null } | null>(null);
+  const [note, setNote] = useState<string | null>(null);
 
   if (isLoading || !user) {
     return (
@@ -48,6 +54,10 @@ export default function DebtsPage() {
   const avgDays = overdueRows.length > 0 ? Math.round(overdueRows.reduce((sum, d) => sum + d.daysOverdue, 0) / overdueRows.length) : 0;
   const prepaid = rows.filter((d) => Number(d.totalDebt) < 0).reduce((sum, d) => sum - Number(d.totalDebt), 0);
   const canPay = can("finance.payment.create");
+  // debtors first by how late and how much; prepayments are a separate list, not «должники»
+  const shown = showPrepaid
+    ? rows.filter((d) => Number(d.totalDebt) < 0).sort((a, b) => Number(a.totalDebt) - Number(b.totalDebt))
+    : owing.sort((a, b) => Number(b.overdueDebt) - Number(a.overdueDebt) || b.daysOverdue - a.daysOverdue || Number(b.totalDebt) - Number(a.totalDebt));
 
   return (
     <main>
@@ -58,9 +68,9 @@ export default function DebtsPage() {
           <>
             <ExportButton type="debts" filters={{ onlyOverdue }} requires={["finance.debt.view"]} />
             {canPay && (
-              <Link href="/payments#new" className="btn dark">
+              <button type="button" className="btn dark" onClick={() => setPaying({ client: null })}>
                 Внести оплату
-              </Link>
+              </button>
             )}
           </>
         }
@@ -87,11 +97,38 @@ export default function DebtsPage() {
       </div>
 
       <div className="toolbar">
-        <button type="button" className="chip" aria-pressed={!onlyOverdue} onClick={() => setOnlyOverdue(false)}>
+        <button
+          type="button"
+          className="chip"
+          aria-pressed={!onlyOverdue && !showPrepaid}
+          onClick={() => {
+            setOnlyOverdue(false);
+            setShowPrepaid(false);
+          }}
+        >
           Все должники
         </button>
-        <button type="button" className="chip" aria-pressed={onlyOverdue} onClick={() => setOnlyOverdue(true)}>
+        <button
+          type="button"
+          className="chip"
+          aria-pressed={onlyOverdue && !showPrepaid}
+          onClick={() => {
+            setOnlyOverdue(true);
+            setShowPrepaid(false);
+          }}
+        >
           Только просроченные
+        </button>
+        <button
+          type="button"
+          className="chip"
+          aria-pressed={showPrepaid}
+          onClick={() => {
+            setOnlyOverdue(false);
+            setShowPrepaid(true);
+          }}
+        >
+          Предоплаты
         </button>
       </div>
 
@@ -104,14 +141,14 @@ export default function DebtsPage() {
               <tr>
                 <th>Клиент</th>
                 <th>Юрлицо</th>
-                <th className="num">Долг</th>
+                <th className="num">{showPrepaid ? "Предоплата" : "Долг"}</th>
                 <th className="num">Просрочено</th>
                 <th>Просрочка</th>
                 {canPay && <th />}
               </tr>
             </thead>
             <tbody>
-              {rows.map((d) => {
+              {shown.map((d) => {
                 const total = Number(d.totalDebt);
                 const late = Number(d.overdueDebt);
                 return (
@@ -120,8 +157,8 @@ export default function DebtsPage() {
                       <Link href={`/clients/${d.legalEntity.client.id}`}>{d.legalEntity.client.name}</Link>
                     </td>
                     <td className="muted">{d.legalEntity.name}</td>
-                    <td className="num" style={{ fontWeight: 600, color: total < 0 ? "var(--accent-ink)" : undefined }}>
-                      {total < 0 ? `+${formatMoney(-total)} предопл.` : formatMoney(total)}
+                    <td className="num" style={{ fontWeight: 600, color: total < 0 ? "var(--success)" : undefined }}>
+                      {formatMoney(Math.abs(total))}
                     </td>
                     <td className="num">{late > 0 ? <span className="neg">{formatMoney(late)}</span> : "—"}</td>
                     <td>
@@ -134,19 +171,19 @@ export default function DebtsPage() {
                     {canPay && (
                       <td className="num">
                         {total > 0 && (
-                          <Link href="/payments#new" className="btn sm">
+                          <button type="button" className="btn sm" onClick={() => setPaying({ client: { id: d.legalEntity.client.id, name: d.legalEntity.client.name } })}>
                             Внести оплату
-                          </Link>
+                          </button>
                         )}
                       </td>
                     )}
                   </tr>
                 );
               })}
-              {rows.length === 0 && (
+              {shown.length === 0 && (
                 <tr>
                   <td colSpan={canPay ? 6 : 5} className="small">
-                    Задолженности нет
+                    {showPrepaid ? "Предоплат нет" : onlyOverdue ? "Просрочек нет" : "Задолженности нет"}
                   </td>
                 </tr>
               )}
@@ -162,6 +199,18 @@ export default function DebtsPage() {
           </div>
         )}
       </section>
+      {note && <p className="small" style={{ color: "var(--success)", marginTop: 12 }}>{note}</p>}
+      {paying && (
+        <PaymentDialog
+          client={paying.client}
+          onClose={() => setPaying(null)}
+          onDone={(message) => {
+            setPaying(null);
+            setNote(message);
+            reload();
+          }}
+        />
+      )}
     </main>
   );
 }

@@ -49,3 +49,17 @@ export function longDay(day: string): string {
   const [, month, date] = day.split("-").map(Number);
   return `${date} ${MONTHS_GENITIVE[month - 1]}`;
 }
+
+/** «тонна», «тонн», «тн» → «т», so units read the same everywhere; other units stay as typed. */
+export function unitShort(unit: string | null | undefined): string {
+  const u = (unit ?? "").trim();
+  return /^(тонна|тонны|тонн|тн|t|ton|tonne)$/i.test(u) ? "т" : u;
+}
+
+/** Uzbek numbers read in groups: «911941774» / «998911941774» → «+998 91 194 17 74»; anything else stays as typed. */
+export function formatPhone(phone: string): string {
+  const d = phone.replace(/\D/g, "");
+  const local = d.length === 12 && d.startsWith("998") ? d.slice(3) : d.length === 9 ? d : null;
+  if (!local) return phone;
+  return `+998 ${local.slice(0, 2)} ${local.slice(2, 5)} ${local.slice(5, 7)} ${local.slice(7)}`;
+}
